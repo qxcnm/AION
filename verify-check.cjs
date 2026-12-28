@@ -111,11 +111,13 @@ function checkImage(source, image) {
   return size;
 }
 
-function runPrograms(file) {
+function runPrograms(file, pack = packIR) {
   const dir = path.dirname(file);
   const exe = path.join(dir, 'program.exe');
   const branch = fixture('branch');
   const examples = [
+    ['set 0', 0, 6], ['set 42\nplus 7', 42, 24], ['set 1\nskipnz 1\nload 7', 1, 32],
+    ['set 1\nstore 0\n' + 'gt 0\n'.repeat(62), 1, 706],
     [fixture('baseline'), 32], [fixture('candidate'), 22], [branch, 28], [branch.replace('gt 11', 'gt 12'), 7],
     ['set 0\nsub 1\nmul 2\nadd 3', 1], ['set 4294967295\nshr 1', 2147483647],
     ['set 2147483649\nmul 3', 2147483651], ['set 42\nload 0\nplus 7', 0],
@@ -128,7 +130,7 @@ function runPrograms(file) {
     examples.push(['set 1\nstore 7\n' + 'gt 0\n'.repeat(gt) + 'add 0\n'.repeat(add) + 'load 7', 1, size]);
   }
   for (const [source, expected, length] of examples) {
-    const image = check(file, packIR(source));
+    const image = check(file, pack(source));
     const size = checkImage(source, image);
     if (length !== undefined) assert.equal(size, length);
     fs.writeFileSync(exe, image, { flag: 'wx' });
@@ -177,7 +179,7 @@ async function checkNamedObjects(file) {
     start: 'init', ball: 'tick', 'ir-codec': 'codec', 'validate-record': 'validate',
     'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell', 'layout-width': 'width',
     'layout-scan': 'scan', 'layout-fixup': 'fixup', 'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
-    'layout-coff': 'coff',
+    'layout-coff': 'coff', 'layout-image': 'image',
   };
   const request = (name, bytes) => Buffer.concat([Buffer.from(name + '\n'), bytes]);
   for (const [name, role] of Object.entries(roles)) {
@@ -219,6 +221,22 @@ function coffVectors() {
   return ['layout-coff', inputs, expected];
 }
 
+function imageVectors() {
+  const inputs = [], expected = [];
+  const lengths = [...Array.from({ length: 702 }, (_, i) => i), 0x80000000, 0xffffffff];
+  for (const length of lengths) {
+    for (const slots of [0, 1, 2, 0x80000000, 0xffffffff]) {
+      inputs.push([length, slots, 1, 2, 3, 4, 5, 6]);
+      const valid = length >= 6 && length <= 699 && slots <= 1;
+      const prefix = slots ? 15 : 0, size = length + prefix;
+      const blocks = Math.ceil(size / 512);
+      const fields = valid ? [prefix, size, blocks, 512 * blocks, 512 * (1 + blocks)] : [0, 0, 0, 0, 0];
+      expected.push([fields[4], length, slots, ...fields, 6]);
+    }
+  }
+  return ['layout-image', inputs, expected];
+}
+
 function checkObjects(file) {
   const cwd = path.dirname(file);
   const obj = path.join(cwd, 'step.obj');
@@ -236,6 +254,7 @@ function checkObjects(file) {
       [4, 715, 4, 0xfffffffb, 4, 6, 12, 1, 0],
     ]],
     coffVectors(),
+    imageVectors(),
     ['eligible', states, states.map(s => {
       const ok = i => s[i] >= 1 && s[i] <= 64 && s[i + 1] === 0;
       const mask = Number(ok(0)) + 2 * Number(ok(2)) + 4 * Number(ok(4));
@@ -271,7 +290,7 @@ function checkObjects(file) {
       fs.unlinkSync(obj);
     }
   }
-  console.log('PASS COFF: 21 fixtures, one defined symbol, no relocations');
+  console.log('PASS COFF: 22 fixtures, one defined symbol, no relocations');
 }
 
 function checkLengths(file, mode) {
@@ -319,17 +338,21 @@ function checkDisagreements(dir, mode) {
     ['width', /width disagreement/], ['scan', /block size disagreement/], ['fixup', /layout disagreement/],
   ];
   const binary = mode === 'compile' || mode === 'object';
-  if (mode === 'object') {
-    flags.push('-DAION_OBJECT');
-    components.push('coff');
-    const source = kernel('coff').trimEnd();
-    faults.push(['coff', /COFF layout disagreement/, source + '\nadd 1']);
-    for (let slot = 0; slot < 8; ++slot) {
-      faults.push(['coff', /COFF layout disagreement/, `${source}\nadd 1\nstore ${slot}\nsub 1`]);
-    }
-  }
   if (binary) {
     flags.push('-DAION_COMPILE');
+    if (mode === 'object') flags.push('-DAION_OBJECT');
+    const name = mode === 'object' ? 'coff' : 'image';
+    const reason = mode === 'object' ? /COFF layout disagreement/ : /PE layout disagreement/;
+    components.push(name);
+    const source = kernel(name).trimEnd();
+    faults.push([name, reason, source + '\nadd 1']);
+    for (let slot = 0; slot < 8; ++slot) {
+      faults.push([name, reason, `${source}\nadd 1\nstore ${slot}\nsub 1`]);
+    }
+    if (mode === 'compile') {
+      faults.push([name, reason, source.replace('mul 15', 'mul 0')]);
+      faults.push([name, reason, source.replace('add 511', 'add 512'), 'set 1\n' + 'gt 0\n'.repeat(46)]);
+    }
     faults.push(['codec', /IR codec disagreement/], ['validate', /validator disagreement/, 'set 1']);
   }
   if (mode === 'encode' || binary) {
@@ -454,4 +477,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { inspect, checkImage, expectedObject, pipe };
+module.exports = { inspect, checkImage, expectedObject, pipe, runPrograms };

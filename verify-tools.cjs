@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { build } = require('./build-check.cjs');
-const { inspect, expectedObject, checkImage } = require('./verify-check.cjs');
+const { inspect, expectedObject, checkImage, runPrograms } = require('./verify-check.cjs');
 const { packIR, unpackIR } = require('./ir.cjs');
 const { compileStep } = require('./seed.cjs');
 const { layouts } = require('./audit.cjs');
@@ -14,7 +14,8 @@ const components = {
   'ir-codec': 'codec', 'validate-record': 'validate',
   'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell',
   'layout-width': 'width', 'layout-scan': 'scan', 'layout-fixup': 'fixup',
-  'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow', 'layout-coff': 'coff',
+  'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
+  'layout-coff': 'coff', 'layout-image': 'image',
 };
 const names = Object.keys(components);
 const recipes = {
@@ -41,10 +42,14 @@ function reference() {
     }
     for (const [mode, features] of Object.entries(recipes)) {
       const tool = `aion-${mode}.exe`;
-      const selected = names.filter(name => name === 'ir-codec' || name === 'validate-record' ||
-        (name.startsWith('parse-') && features.includes('PACK')) ||
-        (name.startsWith('layout-') && features.includes(name === 'layout-coff' ? 'OBJECT' : 'LAYOUT')) ||
-        (name.startsWith('encode-') && features.includes('ENCODE')));
+      const selected = names.filter(name => {
+        if (name === 'layout-coff') return mode === 'object';
+        if (name === 'layout-image') return mode === 'compile';
+        return name === 'ir-codec' || name === 'validate-record' ||
+          (name.startsWith('parse-') && features.includes('PACK')) ||
+          (name.startsWith('layout-') && features.includes('LAYOUT')) ||
+          (name.startsWith('encode-') && features.includes('ENCODE'));
+      });
       const defs = features.map(feature => `-DAION_${feature}`);
       execFileSync('gcc', ['-std=c11', '-m64', '-Os', '-Wall', '-Wextra', '-Werror', '-Wl,--no-insert-timestamp',
         '-nostdlib', '-Wl,--entry=start', '-s', ...defs, '-o', tool, path.join(__dirname, 'check-ir.c'),
@@ -136,6 +141,7 @@ function checkSuite(dir) {
       }
     }
   }
+  runPrograms(path.join(dir, 'aion-compile.exe'), source => run('pack', source));
   const damaged = packIR(fixture('ball'));
   damaged[7] ^= 1;
   for (const mode of ['check', 'layout', 'encode', 'object', 'compile']) {

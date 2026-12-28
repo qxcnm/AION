@@ -1,0 +1,28 @@
+set 0
+store 2
+store 3
+store 4
+store 5
+store 6
+load 0
+sub 6
+gt 693
+ifz
+  load 1
+  gt 1
+  ifz
+    load 1
+    mul 15
+    store 2
+    plus 0
+    store 3
+    add 511
+    shr 9
+    store 4
+    mul 512
+    store 5
+    add 512
+    store 6
+  end
+end
+load 6

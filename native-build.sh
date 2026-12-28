@@ -57,7 +57,7 @@ component() {
         ball) role=tick ;;
         ir-codec) role=codec ;;
         validate-record) role=validate ;;
-        parse-digit|parse-block|parse-cell|layout-width|layout-scan|layout-fixup|layout-coff|encode-imm|encode-slot|encode-flow)
+        parse-digit|parse-block|parse-cell|layout-width|layout-scan|layout-fixup|layout-coff|layout-image|encode-imm|encode-slot|encode-flow)
             role=${source#*-} ;;
         *) die 'unknown AION component' ;;
     esac

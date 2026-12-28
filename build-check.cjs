@@ -25,10 +25,10 @@ function build(mode = 'check') {
     groups.push(kernels);
     options.push('-DAION_ENCODE');
   }
-  if (mode === 'compile' || mode === 'object') options.push('-DAION_COMPILE');
-  if (mode === 'object') {
-    groups.push(['coff']);
-    options.push('-DAION_OBJECT');
+  if (mode === 'compile' || mode === 'object') {
+    groups.push([mode === 'compile' ? 'image' : 'coff']);
+    options.push('-DAION_COMPILE');
+    if (mode === 'object') options.push('-DAION_OBJECT');
   }
   const names = groups.flat();
   const sources = names.map(kernel);

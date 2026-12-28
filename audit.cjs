@@ -14,7 +14,7 @@ const layoutKernels = Object.freeze(['width', 'scan', 'fixup']);
 function kernel(name) {
   if (name === 'codec') return require('./ir.cjs').codecSource();
   if (name === 'validate') return validatorSource();
-  const layout = layoutKernels.includes(name) || name === 'coff';
+  const layout = layoutKernels.includes(name) || name === 'coff' || name === 'image';
   const parser = name === 'digit' || name === 'block' || name === 'cell';
   if (!layout && !kernels.includes(name) && !parser) throw new Error('unknown component');
   const prefix = parser ? 'parse' : layout ? 'layout' : 'encode';
