@@ -84,6 +84,9 @@ function encode(program) {
     if (Object.hasOwn(slots, op)) {
       code.set([slots[op], 0x41, value * 4], pos); // eax, [rcx + disp8]
       pos += 3;
+    } else if (op === 'shr') {
+      code.set([0xc1, 0xe8, value], pos);
+      pos += 3;
     } else if (op === 'skipz' || op === 'skipnz') {
       code.set([0x85, 0xc0, 0x0f, op === 'skipz' ? 0x84 : 0x85], pos);
       pos += 8;

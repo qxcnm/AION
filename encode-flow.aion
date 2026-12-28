@@ -1,0 +1,54 @@
+set 0
+store 2
+store 3
+store 4
+store 5
+load 0
+sub 10
+ifz
+  add 11
+  store 5
+  load 1
+  mul 256
+  add 61
+  store 2
+  load 1
+  shr 24
+  add 3231125248
+  store 3
+  mul 0
+  add 12629519
+  store 4
+end
+load 0
+sub 11
+gt 1
+ifz
+  load 1
+  sub 3
+  gt 679
+  ifz
+    add 8
+    store 5
+    load 1
+    store 3
+    load 0
+    sub 11
+    mul 16777216
+    add 2215624837
+    store 2
+  end
+end
+load 0
+sub 13
+ifz
+  load 1
+  ifz
+    add 195
+    store 2
+    mul 0
+    add 1
+    store 5
+  end
+end
+load 5

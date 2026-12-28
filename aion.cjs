@@ -43,13 +43,18 @@ function run(image) {
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
+  if (action === 'audit' && args.length === 0) {
+    const { audit } = require('./audit.cjs');
+    console.log(JSON.stringify(audit(await readSource())));
+    return;
+  }
   if (action === 'batch' && args.length === 1) {
     const { batch } = require('./batch.cjs');
     console.log(JSON.stringify(batch(await readSource(), args[0])));
     return;
   }
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
-    throw new SyntaxError('usage: node aion.cjs check | run [slot0 ... slot7] | batch JSON_ROWS < source.aion');
+    throw new SyntaxError('usage: node aion.cjs check | audit | run [slot0 ... slot7] | batch JSON_ROWS < source.aion');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {

@@ -58,8 +58,15 @@
 - 全量验收 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs`。通过 256 组返回值及 2048 槽独立比对、同一 EXE 的 4 个非法字节流及满载隔离、8 位计数修改实跑（双碰撞 254→0，原版 254→256）。v0 五个和 v2 窗口 EXE 与历史文件逐字节一致，4096 帧和实际窗口通过。
 - 本机端到端对照：`eligible.aion`，第 i 组 `[i,0,64,i%2,65,0]`（i 从 0 开始），Node `execFileSync` 顺序调用命令，含进程启动、编译、链接和 JSON 解析，3 轮交替先后取中位。1 组 `run` 164 ms、`batch` 958 ms；16 组逐个 `run` 3005 ms、单批 985 ms。每次 `batch` 都重新链接，单组代价高。
 
-## 当前：AION v5 / 直接生成批处理 PE
+## AION v5 / 直接生成批处理 PE（`4307587`）
 
-- `check/run/batch` 现在仅用 Node.js 内置模块构建。`seed.cjs` 的 `buildBatch(source)` 只接受经语法验证的程序，`batch-layout.cjs` 固定管道读写、调用及边界检查。代码 RX、导入表和栈展开信息 R、缓冲区 RW。仅从 KERNEL32 导入 GetStdHandle、GetFileType、ReadFile、GetLastError、WriteFile。状态和命令见 v4；GCC 仍用于原生窗口和独立 C 对照。尚未自举。
-- 沿用 v4 全量验收。`verify-batch.cjs` 在找不到 GCC 的 PATH 中运行 CLI，含 256 组和全部槽。另用 GCC 编译 `batch.c` 作参考，3 种程序 × 11 个管道条件，退出码和输出逐字节一致，覆盖非管道、空、截断、满载、超量。新 EXE 分别 1536/2048/2560 字节。历史 v0 五个和 v2 窗口 EXE 逐字节复现，4096 帧与窗口通过。
-- 系统耗时跨轮波动明显，本机同一时段取 `c56aa75` 的 v4 与 v5 交替运行 `batch`（沿用 v4 输入，3 轮中位）：1 组 2925→436 ms；16 组 2767→434 ms。含编译、启动和输出解析。下一步用 AION 自身实现最小指令编码子集，输出先作为数据与独立预期及种子逐字节比对，拒绝非法状态，保留独立验收。
+- `check/run/batch` 仅用 Node.js 内置模块构建。`seed.cjs` 的 `buildBatch(source)` 只接受经语法验证的程序，`batch-layout.cjs` 固定管道读写、调用及边界检查。代码 RX、导入表和栈展开信息 R、缓冲区 RW。仅从 KERNEL32 导入 GetStdHandle、GetFileType、ReadFile、GetLastError、WriteFile。状态和命令见 v4；GCC 仍用于原生窗口和独立 C 对照。
+- `verify-batch.cjs` 在找不到 GCC 的 PATH 中运行 CLI，含 256 组和全部槽。另用 GCC 编译 `batch.c` 作参考，3 种程序 × 11 个管道条件，退出码和输出逐字节一致，覆盖非管道、空、截断、满载、超量。新 EXE 分别 1536/2048/2560 字节。
+- 系统耗时跨轮波动明显，本机同一时段取 `c56aa75` 的 v4 与 v5 交替运行 `batch`（沿用 v4 输入，3 轮中位）：1 组 2925→436 ms；16 组 2767→434 ms。含编译、启动和输出解析。
+
+## 当前：AION v6 / 指令编码自举实验
+
+- 新增 `shr N`：无符号右移，N 为 0..31，超界在解析期拒绝。运行 `node aion.cjs audit < encode-flow.aion` 检查候选与种子函数体（含返回）是否逐字节相同。仅执行种子编译的三个受限编码器，候选字节只作数据。Node.js 仍承担解析、展开、指令宽度表、跳距、分组、拼接、PE 和编译起点；尚未完整自举。
+- `audit.cjs` 按 `forms` 把 12 种指令及内部返回分给 `encode-imm.aion`、`encode-slot.aion`、`encode-flow.aion`。槽 0/1 为操作编号及操作数（分支为正向字节位移，3..682，目标边界由宿主保证）；槽 2..4 为小端编码，槽 5 及返回值为长度，非法请求输出长度与数据均为零。三个函数分别复现自身 216、273、229 字节；小球 272、筛选器 159 字节一致。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs`。编码验收含 4 个手写向量、GNU `as`/`objcopy` 独立的 224 字节全指令样本、45 次右移和 16 组非法编码请求。v0 五个 EXE 与 v2 窗口逐字节复现，4096 帧与实际窗口通过。
+- 下一步：受校验的第二代重建。只允许与种子及固定封装逐字节相同的候选进入执行路径，显式测试篡改拒绝；让第二代编码器复现第三代并比较完整产物，保持对构建宿主依赖的准确记录。

@@ -43,6 +43,7 @@ function parse(source) {
     if ((op === 'load' || op === 'store' || op === 'plus') && value > 7) {
       fail(line, 'expected slot 0..7', row);
     }
+    if (op === 'shr' && value > 31) fail(line, 'expected shift 0..31', row);
     program.push({ op, value });
   }
 
@@ -70,7 +71,7 @@ function parse(source) {
         for (const [index, fields] of rows.entries()) i = block(line, fields, index + 1);
         continue;
       }
-      const match = /^(set|add|sub|mul|and|gt|load|store|plus|skipz|skipnz) (\$[0-7]|[0-9]+)$/.exec(text);
+      const match = /^(set|add|sub|mul|and|shr|gt|load|store|plus|skipz|skipnz) (\$[0-7]|[0-9]+)$/.exec(text);
       if (!match) fail(line, 'invalid instruction', row);
       const [, op, field] = match;
       const value = field[0] === '$' ? args?.[Number(field[1])] : number(field, line, row);

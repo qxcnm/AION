@@ -1,0 +1,22 @@
+set 0
+store 2
+store 3
+store 4
+store 5
+each 6 7 262144 16779,7 7 262144 16777,8 7 262144 16643,9 31 65536 59585
+  load 0
+  sub $0
+  ifz
+    load 1
+    gt $1
+    ifz
+      add 3
+      store 5
+      load 1
+      mul $2
+      add $3
+      store 2
+    end
+  end
+end
+load 5

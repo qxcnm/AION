@@ -1,0 +1,40 @@
+set 0
+store 2
+store 3
+store 4
+store 5
+each 1 184,2 5,3 45,4 37
+  load 0
+  sub $0
+  ifz
+    add $1
+    store 2
+  end
+end
+load 2
+ifnz
+  load 1
+  mul 256
+  plus 2
+  store 2
+  load 1
+  shr 24
+  store 3
+  mul 0
+  add 5
+  store 5
+end
+load 0
+sub 5
+ifz
+  add 6
+  store 5
+  load 1
+  mul 65536
+  add 49257
+  store 2
+  load 1
+  shr 16
+  store 3
+end
+load 5
