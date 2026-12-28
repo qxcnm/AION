@@ -1,0 +1,8 @@
+/aion-run-*/
+*.exe
+*.log
+node_modules/
+.env
+.env.*
+*.key
+*.pem
