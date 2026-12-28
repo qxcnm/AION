@@ -42,6 +42,52 @@ static void verify_motion(void) {
     printf("PASS 4096 frames, %u hits, all 16 masks, 4 corners and counter wrap\n", hits);
 }
 
+#ifdef AION_REFLECT
+extern uint32_t aion_step(uint32_t state[8]);
+
+static int walk(int *position, int *velocity, int edge) {
+    int hits = 0;
+    for (int i = 0; i < abs(*velocity); ++i) {
+        if ((!*position && *velocity < 0) || (*position == edge && *velocity > 0)) {
+            *velocity = -*velocity;
+            ++hits;
+        }
+        *position += *velocity > 0 ? 1 : -1;
+    }
+    return hits;
+}
+
+static void verify_reflect(void) {
+    uint32_t buffer[10] = {0x12345678, 0, 0, 0, 0, 0, 0, 0, 0, 0xabcdef01};
+    uint32_t *s = buffer + 1;
+    aion_init(s);
+    int x = 360, y = 180, dx = 5, dy = 4;
+    unsigned flash = 0, hits = 0, masks = 0;
+    for (unsigned i = 0; i < 8192; ++i) {
+        unsigned boost = (i / 73) % 2;
+        unsigned k = (boost << 4) | (i % 37 == 0 ? (i / 37) % 16 : 0);
+        masks |= 1u << k;
+        int sx = boost ? 7 : 5, sy = boost ? 11 : 4;
+        dx = (k & 2) ? sx : (k & 1) || dx < 0 ? -sx : sx;
+        dy = (k & 8) ? sy : (k & 4) || dy < 0 ? -sy : sy;
+        s[4] = k;
+        CHECK(aion_step(s) == 0);
+        const uint32_t steered[] = {x, y, dx, dy, 0, flash, hits, 0};
+        CHECK(!memcmp(s, steered, sizeof steered));
+        if (flash) --flash;
+        int collisions = walk(&x, &dx, 720) + walk(&y, &dy, 360);
+        if (collisions) flash = 12;
+        hits += collisions;
+        CHECK(aion_tick(s) == (uint32_t)y);
+        const uint32_t expected[] = {x, y, dx, dy, 0, flash, hits, 0};
+        CHECK(!memcmp(s, expected, sizeof expected));
+        CHECK(buffer[0] == 0x12345678 && buffer[9] == 0xabcdef01);
+    }
+    CHECK(masks == UINT32_MAX);
+    printf("PASS Reflect: 8192 continuous frames, %u hits, both speeds and 32 masks\n", hits);
+}
+#endif
+
 static HWND target;
 static DWORD pid;
 static HDC dc;
@@ -70,13 +116,21 @@ static void capture(void) {
 
 static void frame(int x, int y, COLORREF color) {
     capture();
-    CHECK(GetPixel(dc, x + 48 + 10, y + 112) == color);
-    CHECK(GetPixel(dc, x + 48 - 4, y + 112 - 5) == RGB(233, 242, 255));
-    CHECK(GetPixel(dc, 30, 94) == color);
+    COLORREF ball = GetPixel(dc, x + 58, y + 112);
+    COLORREF shine = GetPixel(dc, x + 44, y + 107);
+    COLORREF border = GetPixel(dc, 30, 94);
+    if (ball != color || shine != RGB(233, 242, 255) || border != color) {
+        fprintf(stderr, "frame (%d,%d): expected %06lx, ball=%06lx shine=%06lx border=%06lx background=%06lx\n",
+                x, y, color, ball, shine, border, GetPixel(dc, 0, 0));
+        exit(1);
+    }
 }
 
 int main(int argc, char **argv) {
     verify_motion();
+#ifdef AION_REFLECT
+    verify_reflect();
+#endif
     CHECK(argc == 2 || (argc == 3 && !strcmp(argv[2], "--capture")));
     pid = strtoul(argv[1], NULL, 10);
     CHECK(pid != 0);
@@ -128,8 +182,47 @@ int main(int argc, char **argv) {
     }
     for (int i = 0; i < 5; ++i) press('N');
     frame(650, 308, mint);
+#ifdef AION_REFLECT
     press('R');
     frame(360, 180, mint);
+    CHECK(GetPixel(dc, 204, 31) == mint && GetPixel(dc, 310, 31) == RGB(36, 49, 70));
+    press('2');
+    frame(360, 180, mint);
+    CHECK(GetPixel(dc, 204, 31) == RGB(36, 49, 70) && GetPixel(dc, 310, 31) == mint);
+    for (int i = 0; i < 16; ++i) press('N');
+    frame(472, 356, mint);
+    press('N');
+    frame(479, 353, amber);
+    press('1');
+    press('N');
+    frame(484, 349, amber);
+    CHECK(GetPixel(dc, 204, 31) == mint);
+    press(VK_LEFT);
+    press(VK_DOWN);
+    press(VK_NUMPAD2);
+    press('N');
+    frame(477, 360, amber);
+    press('N');
+    frame(470, 349, amber);
+    press('R');
+    press('2');
+    for (int i = 0; i < 29; ++i) press('N');
+    frame(563, 221, mint);
+    for (int i = 0; i < 22; ++i) press('N');
+    frame(717, 21, amber);
+    press('N');
+    frame(716, 32, amber);
+    press(VK_NUMPAD1);
+    press('N');
+    frame(711, 36, amber);
+    press('2');
+    puts("PASS Reflect window: speed indicators, steering, preserved signs, y=353 and x=716 rebounds");
+#endif
+    press('R');
+    frame(360, 180, mint);
+#ifdef AION_REFLECT
+    CHECK(GetPixel(dc, 204, 31) == mint);
+#endif
     press(VK_SPACE);
     Sleep(180);
     press(VK_SPACE);

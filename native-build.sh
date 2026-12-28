@@ -54,7 +54,8 @@ component() {
     local source=$1 role
     case $source in
         start) role=init ;;
-        ball) role=tick ;;
+        ball|ball-reflect) role=tick ;;
+        ball-steer) role=step ;;
         ir-codec) role=codec ;;
         validate-record) role=validate ;;
         parse-digit|parse-block|parse-cell|layout-width|layout-scan|layout-fixup|layout-coff|layout-image|layout-batch|encode-imm|encode-slot|encode-flow)
@@ -66,9 +67,9 @@ component() {
     local size length sym expected=aion_step strings=4
     local -a h
     artifacts+=("$source.obj")
-    if ((named)); then raw=$obj; expected=$symbol; fi
+    if ((named)) || [[ $role == step ]]; then raw=$obj; expected=$symbol; fi
     {
-        if ((named)); then printf '%s\n' "$symbol"; fi
+        if [[ $expected != aion_step ]]; then printf '%s\n' "$symbol"; fi
         timeout 10s "./$tools/aion-pack.exe" < "$source.aion"
     } | timeout 10s "./$tools/aion-object.exe" > "$raw"
     if ((${#expected} > 8)); then strings=$((${#expected} + 5)); fi
@@ -82,7 +83,7 @@ component() {
       h[11] == 0 && h[12] == 0 && h[13] == 0 && h[14] == 0x60500020 &&
       length >= 6 && length <= 699 && sym == 60 + ((length + 3) / 4) * 4)) || die 'unexpected COFF headers'
     symbol_record "$expected" | cmp -s -i "$sym:0" "$raw" - || die 'unexpected COFF symbol'
-    if ((!named)); then
+    if [[ $raw != "$obj" ]]; then
         # Keep the complete section intact: objcopy may round its size up to 16 bytes.
         dd if="$raw" of="$obj" bs=1 count="$sym" status=none
         symbol_record "$symbol" >> "$obj"

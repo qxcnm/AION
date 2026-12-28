@@ -9,7 +9,8 @@ const { build: buildBaseline } = require('./ball.cjs');
 const { expectedObject } = require('./verify-check.cjs');
 const { verifyWindow } = require('./verify-ball.cjs');
 
-const files = ['build-ball.sh', 'native-build.sh', 'window.c', 'start.aion', 'ball.aion', 'verify-ball.c'];
+const files = ['build-ball.sh', 'native-build.sh', 'window.c', 'start.aion', 'ball.aion',
+  'ball-steer.aion', 'ball-reflect.aion', 'verify-ball.c'];
 const outputs = ['start.obj', 'ball.obj', 'AION.exe', 'frame.bmp', 'probe.exe'];
 const shell = `set -euo pipefail
 compiler=$(command -v gcc)
@@ -34,7 +35,7 @@ function remove(dir, names) {
 async function verify() {
   const dir = fs.mkdtempSync(path.join(__dirname, 'aion-run-'));
   const tools = [];
-  let native, direct, baseline;
+  let native, direct, baseline, reflect;
   try {
     for (const name of files) fs.copyFileSync(path.join(__dirname, name), path.join(dir, name));
     for (const mode of ['pack', 'object']) {
@@ -93,7 +94,18 @@ async function verify() {
     await verifyWindow(direct, true);
     assert.deepEqual(fs.readFileSync(path.join(direct, 'frame.bmp')), before);
     console.log('PASS all three windows: frame 53 identical across 816 x 568 pixels');
+
+    const variant = run(dir, '--named', '--reflect');
+    assert.equal(variant.status, 0, variant.stderr);
+    assert.match(variant.stdout.trim(), /^aion-run-[a-zA-Z0-9]{6}$/);
+    reflect = path.join(dir, variant.stdout.trim());
+    for (const [file, symbol] of [['start', 'aion_init'], ['ball-steer', 'aion_step'], ['ball-reflect', 'aion_tick']]) {
+      const expected = expectedObject(fs.readFileSync(path.join(dir, file + '.aion'), 'latin1'), symbol);
+      assert.deepEqual(fs.readFileSync(path.join(reflect, file + '.obj')), expected);
+    }
+    await verifyWindow(reflect, false, true);
   } finally {
+    if (reflect) remove(reflect, ['start.obj', 'ball-steer.obj', 'ball-reflect.obj', 'AION.exe', 'probe.exe']);
     if (direct) remove(direct, outputs);
     if (baseline) remove(baseline, ['AION.exe', 'frame.bmp', 'probe.exe']);
     if (native) remove(native, outputs);

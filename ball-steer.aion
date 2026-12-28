@@ -1,0 +1,29 @@
+set 0
+each 2 3 1 5 2,3 12 3 4 7
+  load $0
+  shr 31
+  store 7
+  load 4
+  and $1
+  ifnz
+    shr $2
+    sub 1
+    and 1
+    store 7
+  end
+  load 4
+  shr 4
+  and 1
+  mul $4
+  add $3
+  store $0
+  load 7
+  ifnz
+    load $0
+    mul 4294967295
+    store $0
+  end
+end
+and 0
+store 4
+store 7

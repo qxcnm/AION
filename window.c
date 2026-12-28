@@ -5,6 +5,13 @@
 
 extern uint32_t aion_init(uint32_t state[8]);
 extern uint32_t aion_tick(uint32_t state[8]);
+#ifdef AION_REFLECT
+extern uint32_t aion_step(uint32_t state[8]);
+static BOOL boost;
+#define WINDOW_TITLE L"AION  /  Reflect"
+#else
+#define WINDOW_TITLE L"AION  /  Vector"
+#endif
 
 enum { W = 816, H = 568, X = 48, Y = 112, TRAIL = 18 };
 static uint32_t state[8];
@@ -19,6 +26,9 @@ static const COLORREF mint = RGB(82, 237, 206), amber = RGB(255, 174, 91);
 static const COLORREF white = RGB(233, 242, 255), muted = RGB(143, 164, 193);
 
 static void reset(void) {
+#ifdef AION_REFLECT
+    boost = FALSE;
+#endif
     keys = length = 0;
     for (int i = 0; i < 8; ++i) state[i] = 0;
     aion_init(state);
@@ -34,6 +44,12 @@ static BOOL advance(void) {
     trail[0] = (POINT){ X + state[0], Y + state[1] };
     state[4] = keys;
     keys = 0;
+#ifdef AION_REFLECT
+    if (boost) state[4] |= 16;
+    uint32_t sx = boost ? 7 : 5, sy = boost ? 11 : 4;
+    if (aion_step(state) || state[4] || state[7] || !valid() ||
+        (state[2] != sx && state[2] != 0u - sx) || (state[3] != sy && state[3] != 0u - sy)) return FALSE;
+#endif
     aion_tick(state);
     return valid();
 }
@@ -82,9 +98,21 @@ static void paint(HDC dc) {
     }
     text(86, 24, title, white, L"AION");
     box(183, 34, 1, 24, RGB(54, 68, 92));
+#ifdef AION_REFLECT
+    for (int i = 0; i < 2; ++i) {
+        int left = 202 + i * 106;
+        BOOL active = i == boost;
+        box(left, 29, 100, 34, active ? mint : RGB(36, 49, 70));
+        text(left + 10, 37, small, active ? ink : muted, i ? L"2" : L"1");
+        text(left + 29, 36, label, active ? ink : white, i ? L"BOOST" : L"CRUISE");
+    }
+    disc(438, 46, 4, status);
+    text(454, 36, label, status, paused ? L"PAUSED" : L"LIVE");
+#else
     text(202, 36, label, muted, L"VECTOR   /   01");
     disc(400, 46, 4, status);
     text(416, 36, label, status, paused ? L"PAUSED" : L"LIVE");
+#endif
     text(569, 36, label, muted, L"HITS");
     SetTextAlign(canvas, TA_RIGHT);
     text(784, 26, number, ball, score);
@@ -123,6 +151,10 @@ static LRESULT CALLBACK handle(HWND hwnd, UINT msg, WPARAM keycode, LPARAM data)
         case VK_ESCAPE: DestroyWindow(hwnd); return 0;
         case VK_SPACE: paused = !paused; break;
         case 'R': reset(); break;
+#ifdef AION_REFLECT
+        case '1': case VK_NUMPAD1: boost = FALSE; break;
+        case '2': case VK_NUMPAD2: boost = TRUE; break;
+#endif
         case 'N': if (paused && !advance()) ExitProcess(3); break;
         case VK_LEFT:  keys = (keys & 12) | 1; break;
         case VK_RIGHT: keys = (keys & 12) | 2; break;
@@ -183,7 +215,7 @@ void start(void) {
     number = font(32, 700, L"Consolas");
     small = font(14, 600, L"Consolas");
     if (!original || !title || !label || !number || !small) ExitProcess(2);
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"AION  /  Vector", style, CW_USEDEFAULT,
+    HWND hwnd = CreateWindowW(wc.lpszClassName, WINDOW_TITLE, style, CW_USEDEFAULT,
         CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, NULL, NULL, wc.hInstance, NULL);
     if (!hwnd || !SetTimer(hwnd, 1, 16, NULL)) ExitProcess(1);
     ShowWindow(hwnd, SW_SHOWNORMAL);
