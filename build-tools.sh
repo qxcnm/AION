@@ -4,14 +4,14 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 export LC_ALL=C
 source ./native-build.sh
 
-modes=(pack check layout encode compile object)
-platform_sources=(build-tools.sh native-build.sh check-ir.c flat-source.h integer-pe.h step-coff.h)
+modes=(pack check layout encode compile batch object)
+platform_sources=(build-tools.sh native-build.sh check-ir.c flat-source.h pe-image.h integer-pe.h batch-pe.h step-coff.h)
 platform_files=("${modes[@]/%/.platform.obj}")
 common=(ir-codec validate-record)
 front=(parse-digit parse-block parse-cell)
 layout=(layout-width layout-scan layout-fixup)
 encoders=(encode-imm encode-slot encode-flow)
-components=("${common[@]}" "${front[@]}" "${layout[@]}" "${encoders[@]}" layout-coff layout-image)
+components=("${common[@]}" "${front[@]}" "${layout[@]}" "${encoders[@]}" layout-coff layout-image layout-batch)
 
 platform_pin() {
     local sources objects
@@ -27,12 +27,15 @@ build_tool() {
         pack) files+=("${front[@]}"); defs=(-DAION_PACK) ;;
         check) ;;
         layout) files+=("${layout[@]}"); defs=(-DAION_LAYOUT) ;;
-        encode|compile|object)
+        encode|compile|batch|object)
             files+=("${layout[@]}" "${encoders[@]}")
             defs=(-DAION_LAYOUT -DAION_ENCODE)
             if [[ $mode != encode ]]; then defs+=(-DAION_COMPILE); fi
             if [[ $mode == compile ]]; then
                 files+=(layout-image)
+            elif [[ $mode == batch ]]; then
+                files+=(layout-batch)
+                defs+=(-DAION_BATCH)
             elif [[ $mode == object ]]; then
                 files+=(layout-coff)
                 defs+=(-DAION_OBJECT)

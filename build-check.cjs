@@ -11,7 +11,7 @@ const { kernel, irCandidates, layoutKernels, kernels } = require('./audit.cjs');
 function build(mode = 'check') {
   assert.equal(process.platform, 'win32');
   assert.equal(process.arch, 'x64');
-  assert.ok(['check', 'layout', 'encode', 'compile', 'pack', 'object'].includes(mode), 'unknown native tool');
+  assert.ok(['check', 'layout', 'encode', 'compile', 'pack', 'object', 'batch'].includes(mode), 'unknown native tool');
   const groups = [['codec', 'validate']];
   const options = ['-nostdlib', '-Wl,--entry=start', '-s'];
   if (mode === 'pack') {
@@ -21,14 +21,15 @@ function build(mode = 'check') {
     groups.push(layoutKernels);
     options.push('-DAION_LAYOUT');
   }
-  if (['encode', 'compile', 'object'].includes(mode)) {
+  const layout = { compile: 'image', object: 'coff', batch: 'batch' }[mode];
+  if (mode === 'encode' || layout) {
     groups.push(kernels);
     options.push('-DAION_ENCODE');
   }
-  if (mode === 'compile' || mode === 'object') {
-    groups.push([mode === 'compile' ? 'image' : 'coff']);
+  if (layout) {
+    groups.push([layout]);
     options.push('-DAION_COMPILE');
-    if (mode === 'object') options.push('-DAION_OBJECT');
+    if (mode !== 'compile') options.push(`-DAION_${mode.toUpperCase()}`);
   }
   const names = groups.flat();
   const sources = names.map(kernel);
@@ -54,8 +55,8 @@ function build(mode = 'check') {
 
 if (require.main === module) {
   const args = process.argv.slice(2);
-  assert.ok(!args.length || (args.length === 1 && ['--layout', '--encode', '--compile', '--pack', '--object'].includes(args[0])),
-    'usage: node build-check.cjs [--layout | --encode | --compile | --pack | --object]');
+  assert.ok(!args.length || (args.length === 1 && ['--layout', '--encode', '--compile', '--pack', '--object', '--batch'].includes(args[0])),
+    'usage: node build-check.cjs [--layout | --encode | --compile | --pack | --object | --batch]');
   console.log(build(args.length ? args[0].slice(2) : 'check'));
 }
 module.exports = { build };

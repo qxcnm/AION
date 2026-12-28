@@ -5,9 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { build } = require('./build-check.cjs');
-const { inspect, expectedObject, checkImage, runPrograms } = require('./verify-check.cjs');
+const { inspect, expectedObject, checkImage, runPrograms, runBatches } = require('./verify-check.cjs');
 const { packIR, unpackIR } = require('./ir.cjs');
-const { compileStep } = require('./seed.cjs');
+const { compileStep, buildBatch } = require('./seed.cjs');
 const { layouts } = require('./audit.cjs');
 
 const components = {
@@ -15,15 +15,17 @@ const components = {
   'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell',
   'layout-width': 'width', 'layout-scan': 'scan', 'layout-fixup': 'fixup',
   'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
-  'layout-coff': 'coff', 'layout-image': 'image',
+  'layout-coff': 'coff', 'layout-image': 'image', 'layout-batch': 'batch',
 };
 const names = Object.keys(components);
 const recipes = {
   pack: ['PACK'], check: [], layout: ['LAYOUT'], encode: ['LAYOUT', 'ENCODE'],
-  compile: ['LAYOUT', 'ENCODE', 'COMPILE'], object: ['LAYOUT', 'ENCODE', 'COMPILE', 'OBJECT'],
+  compile: ['LAYOUT', 'ENCODE', 'COMPILE'], batch: ['LAYOUT', 'ENCODE', 'COMPILE', 'BATCH'],
+  object: ['LAYOUT', 'ENCODE', 'COMPILE', 'OBJECT'],
 };
 const tools = Object.keys(recipes).map(mode => `aion-${mode}.exe`);
-const sources = ['native-build.sh', 'build-tools.sh', 'check-ir.c', 'flat-source.h', 'integer-pe.h', 'step-coff.h',
+const sources = ['native-build.sh', 'build-tools.sh', 'check-ir.c', 'flat-source.h',
+  'pe-image.h', 'integer-pe.h', 'batch-pe.h', 'step-coff.h',
   ...names.map(name => `${name}.aion`)];
 const files = [...names.map(name => `${name}.obj`), ...tools];
 const fixture = name => fs.readFileSync(path.join(__dirname, name + '.aion'), 'latin1');
@@ -45,6 +47,7 @@ function reference() {
       const selected = names.filter(name => {
         if (name === 'layout-coff') return mode === 'object';
         if (name === 'layout-image') return mode === 'compile';
+        if (name === 'layout-batch') return mode === 'batch';
         return name === 'ir-codec' || name === 'validate-record' ||
           (name.startsWith('parse-') && features.includes('PACK')) ||
           (name.startsWith('layout-') && features.includes('LAYOUT')) ||
@@ -100,7 +103,7 @@ function checkSuite(dir) {
   function run(mode, input, status = 0) {
     const p = spawnSync(path.join(dir, `aion-${mode}.exe`), [], { ...options, input });
     if (p.error) throw p.error;
-    const binary = ['pack', 'compile', 'object'].includes(mode);
+    const binary = ['pack', 'compile', 'object', 'batch'].includes(mode);
     assert.equal(p.status, status, `${mode}: ${p.stderr}`);
     assert.equal((binary && status ? p.stdout : p.stderr).length, 0);
     if (binary && !status) return p.stdout;
@@ -125,6 +128,7 @@ function checkSuite(dir) {
       assert.deepEqual(run('layout', ir), layout);
       assert.deepEqual(run('encode', ir), { ...layout, codeHex: compileStep(source).toString('hex') });
       assert.deepEqual(run('object', ir), expectedObject(source));
+      assert.deepEqual(run('batch', ir), buildBatch(source).image);
       const image = run('compile', ir);
       checkImage(source, image);
       if (!exits.has(name)) continue;
@@ -141,14 +145,16 @@ function checkSuite(dir) {
       }
     }
   }
-  runPrograms(path.join(dir, 'aion-compile.exe'), source => run('pack', source));
+  const pack = source => run('pack', source);
+  runPrograms(path.join(dir, 'aion-compile.exe'), pack);
+  runBatches(path.join(dir, 'aion-batch.exe'), pack);
   const damaged = packIR(fixture('ball'));
   damaged[7] ^= 1;
-  for (const mode of ['check', 'layout', 'encode', 'object', 'compile']) {
+  for (const mode of ['check', 'layout', 'encode', 'object', 'compile', 'batch']) {
     assert.match(run(mode, damaged, 2).error, /checksum/);
   }
   assert.match(run('pack', '', 2).error, /1\.\.64/);
-  console.log(`PASS 6 tools x ${examples.length} sources, ${exits.size} verified runs and 6 clean failures`);
+  console.log(`PASS ${tools.length} tools x ${examples.length} sources, ${exits.size} verified runs and 7 clean failures`);
 }
 
 function verify() {
@@ -191,7 +197,7 @@ function verify() {
     const third = rebuild(dir, path.basename(second));
     stages.push(third);
     compare(third, expected);
-    console.log(`PASS generation 2 and 3 without Node: ${names.length} COFF objects and all 6 EXEs match independent reference`);
+    console.log(`PASS generation 2 and 3 without Node: ${names.length} COFF objects and all ${tools.length} EXEs match independent reference`);
     checkSuite(third);
   } finally {
     for (const stage of stages) remove(stage, files);

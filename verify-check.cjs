@@ -8,7 +8,7 @@ const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { crc32 } = require('node:zlib');
 const { build } = require('./build-check.cjs');
 const { kernel, layouts } = require('./audit.cjs');
-const { compile, compileStep } = require('./seed.cjs');
+const { compile, compileStep, buildBatch } = require('./seed.cjs');
 const { link } = require('./native.cjs');
 const { packIR, unpackIR, unpackNative } = require('./ir.cjs');
 
@@ -50,7 +50,7 @@ function response(stdout, stderr, status, binary) {
   return reply;
 }
 
-function check(file, input, status = 0, stdin = 'pipe', binary = /^aion-(compile|object)\.exe$/.test(path.basename(file))) {
+function check(file, input, status = 0, stdin = 'pipe', binary = /^aion-(compile|object|batch)\.exe$/.test(path.basename(file))) {
   const child = spawnSync(file, [], { ...options, cwd: path.dirname(file), input,
     stdio: [stdin, 'pipe', 'pipe'], maxBuffer: 8192 });
   if (child.error) throw child.error;
@@ -148,6 +148,58 @@ function runPrograms(file, pack = packIR) {
   console.log(`PASS ${examples.length} verified native executions, 511/512/513-byte boundaries with and without slots`);
 }
 
+function runBatches(file, pack = packIR) {
+  const cwd = path.dirname(file);
+  const exe = path.join(cwd, 'rows.exe');
+  function verifyRows(source, inputs, expected, size, reject = false) {
+    const image = check(file, pack(source));
+    const reference = buildBatch(source).image;
+    assert.deepEqual(image, reference);
+    if (size) {
+      assert.equal(image.readUInt32LE(392 + 8), size);
+      assert.equal(image.length, 1024 + Math.ceil(size / 512) * 512);
+    }
+    fs.writeFileSync(exe, image, { flag: 'wx' });
+    try {
+      function run(input, status) {
+        assert.deepEqual(fs.readFileSync(exe), reference);
+        const p = spawnSync(exe, [], { ...options, cwd, input, stdio: input ? 'pipe' : 'ignore', timeout: 2000, maxBuffer: 9216 });
+        if (p.error) throw p.error;
+        assert.equal(p.status, status);
+        assert.equal(p.stderr?.length ?? 0, 0);
+        if (status) assert.equal(p.stdout?.length ?? 0, 0);
+        return p.stdout;
+      }
+      if (reject) {
+        run(undefined, 1);
+        for (const length of [0, 1, 31, 33, 8191, 8193]) run(Buffer.alloc(length), 2);
+      }
+      const input = Buffer.alloc(inputs.length * 32);
+      inputs.forEach((row, i) => row.forEach((n, j) => input.writeUInt32LE(n, i * 32 + j * 4)));
+      const output = run(input, 0);
+      assert.equal(output.length, inputs.length * 36);
+      assert.deepEqual(Array.from({ length: output.length / 4 }, (_, i) => output.readUInt32LE(i * 4)), expected.flat());
+    } finally {
+      fs.unlinkSync(exe);
+    }
+  }
+  for (const [gt, add, shift, size] of [[0, 1, 24, 511], [0, 0, 26, 512], [0, 2, 23, 513],
+    [46, 16, 1, 1023], [47, 14, 1, 1024], [46, 17, 0, 1025]]) {
+    const source = 'set 1\n' + 'gt 0\n'.repeat(gt) + 'add 0\n'.repeat(add) + 'shr 0\n'.repeat(shift);
+    verifyRows(source, [[7]], [[1, 7, 0, 0, 0, 0, 0, 0, 0]], size);
+  }
+  verifyRows(fixture('ball'), [[360, 180, 5, 4], [585, 360, 5, 4], [720, 0, 5, 4, 6, 0, 0xffffffff]], [
+    [184, 365, 184, 5, 4, 0, 0, 0, 0], [356, 590, 356, 5, 0xfffffffc, 0, 12, 1, 0],
+    [4, 715, 4, 0xfffffffb, 4, 6, 12, 1, 0],
+  ], 700);
+  const rows = Array.from({ length: 256 }, (_, i) => [i, 0, 64, i % 2, 65, 0, 255 - i, 0xffffffff - i]);
+  verifyRows(fixture('eligible'), rows, rows.map(row => {
+    const result = Number(row[0] >= 1 && row[0] <= 64) + (row[3] ? 0 : 2);
+    return [result, ...row.slice(0, 6), result, row[7]];
+  }), undefined, true);
+  console.log('PASS native batch: 6 section boundaries, 3 ball states, 256 full rows and 7 input failures');
+}
+
 function expectedObject(source, symbol = 'aion_step') {
   const code = compileStep(source);
   const sym = 60 + Math.ceil(code.length / 4) * 4;
@@ -179,7 +231,7 @@ async function checkNamedObjects(file) {
     start: 'init', ball: 'tick', 'ir-codec': 'codec', 'validate-record': 'validate',
     'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell', 'layout-width': 'width',
     'layout-scan': 'scan', 'layout-fixup': 'fixup', 'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
-    'layout-coff': 'coff', 'layout-image': 'image',
+    'layout-coff': 'coff', 'layout-image': 'image', 'layout-batch': 'batch',
   };
   const request = (name, bytes) => Buffer.concat([Buffer.from(name + '\n'), bytes]);
   for (const [name, role] of Object.entries(roles)) {
@@ -237,6 +289,18 @@ function imageVectors() {
   return ['layout-image', inputs, expected];
 }
 
+function batchVectors() {
+  const inputs = [], expected = [];
+  for (const length of [...Array.from({ length: 702 }, (_, i) => i), 0x80000000, 0xffffffff]) {
+    inputs.push([length, 1, 2, 3, 4, 5, 6, 7]);
+    const size = 428 + length, blocks = Math.ceil(size / 512);
+    const fields = length >= 6 && length <= 699 ?
+      [428, size, blocks, 512 * blocks, 512 * (1 + blocks), 512 * (2 + blocks)] : [0, 0, 0, 0, 0, 0];
+    expected.push([fields[5], length, ...fields, 7]);
+  }
+  return ['layout-batch', inputs, expected];
+}
+
 function checkObjects(file) {
   const cwd = path.dirname(file);
   const obj = path.join(cwd, 'step.obj');
@@ -255,6 +319,7 @@ function checkObjects(file) {
     ]],
     coffVectors(),
     imageVectors(),
+    batchVectors(),
     ['eligible', states, states.map(s => {
       const ok = i => s[i] >= 1 && s[i] <= 64 && s[i + 1] === 0;
       const mask = Number(ok(0)) + 2 * Number(ok(2)) + 4 * Number(ok(4));
@@ -290,7 +355,7 @@ function checkObjects(file) {
       fs.unlinkSync(obj);
     }
   }
-  console.log('PASS COFF: 22 fixtures, one defined symbol, no relocations');
+  console.log('PASS COFF: 23 fixtures, one defined symbol, no relocations');
 }
 
 function checkLengths(file, mode) {
@@ -309,8 +374,9 @@ function checkLengths(file, mode) {
     }
     const source = lines.join('\r\n');
     const result = check(file, packIR(source));
-    if (mode === 'compile' || mode === 'object') {
+    if (['compile', 'object', 'batch'].includes(mode)) {
       if (mode === 'compile') checkImage(source, result);
+      else if (mode === 'batch') assert.deepEqual(result, buildBatch(source).image);
       else assert.deepEqual(result, expectedObject(source));
       continue;
     }
@@ -337,12 +403,12 @@ function checkDisagreements(dir, mode) {
   const faults = [
     ['width', /width disagreement/], ['scan', /block size disagreement/], ['fixup', /layout disagreement/],
   ];
-  const binary = mode === 'compile' || mode === 'object';
+  const binary = ['compile', 'object', 'batch'].includes(mode);
   if (binary) {
     flags.push('-DAION_COMPILE');
-    if (mode === 'object') flags.push('-DAION_OBJECT');
-    const name = mode === 'object' ? 'coff' : 'image';
-    const reason = mode === 'object' ? /COFF layout disagreement/ : /PE layout disagreement/;
+    if (mode !== 'compile') flags.push(`-DAION_${mode.toUpperCase()}`);
+    const name = { object: 'coff', compile: 'image', batch: 'batch' }[mode];
+    const reason = { object: /COFF layout disagreement/, compile: /PE layout disagreement/, batch: /batch layout disagreement/ }[mode];
     components.push(name);
     const source = kernel(name).trimEnd();
     faults.push([name, reason, source + '\nadd 1']);
@@ -397,12 +463,13 @@ async function verify(mode) {
     const sources = [...files.map(fixture), 'set 0', 'set 4294967295\n' + 'add 4294967295\n'.repeat(63),
       'set 0\nskipnz 62\n' + 'gt 0\n'.repeat(62), dense.join('\n')];
     const expected = [];
-    const binary = mode === 'compile' || mode === 'object';
+    const binary = ['compile', 'object', 'batch'].includes(mode);
     if (binary) {
-      const reference = mode === 'compile' ? compile : expectedObject;
+      const reference = { compile, object: expectedObject, batch: source => buildBatch(source).image }[mode];
       for (const source of sources) expected.push(reference(source));
       checkLengths(file, mode);
       if (mode === 'compile') runPrograms(file);
+      else if (mode === 'batch') runBatches(file);
       else {
         checkObjects(file);
         await checkNamedObjects(file);
@@ -473,8 +540,8 @@ async function verify(mode) {
 }
 
 async function main() {
-  for (const mode of ['check', 'layout', 'encode', 'compile', 'object']) await verify(mode);
+  for (const mode of ['check', 'layout', 'encode', 'compile', 'object', 'batch']) await verify(mode);
 }
 
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { inspect, checkImage, expectedObject, pipe, runPrograms };
+module.exports = { inspect, checkImage, expectedObject, pipe, runPrograms, runBatches };

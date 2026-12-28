@@ -226,7 +226,7 @@ async function verify() {
     const dir = path.dirname(front);
     const names = ['baseline', 'candidate', 'branch', 'start', 'ball-v2', 'ball', 'eligible', 'encode-imm',
       'encode-slot', 'encode-flow', 'layout-width', 'layout-scan', 'layout-fixup', 'validate-record', 'ir-codec',
-      'parse-digit', 'parse-block', 'nested', 'parse-cell', 'select-sum', 'layout-coff', 'layout-image'];
+      'parse-digit', 'parse-block', 'nested', 'parse-cell', 'select-sum', 'layout-coff', 'layout-image', 'layout-batch'];
     for (const name of names) {
       const source = fixture(name);
       const flat = parse(source).map(({ op, value }) => `${op} ${value}`).join('\n');

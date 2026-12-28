@@ -205,9 +205,16 @@
 - 用 `bash build-tools.sh 旧工具目录名` 过渡一次；v31 支持第 14 个命名符号 `aion_coff` 后用 `bash build-tools.sh --named 工具目录名`。复用平台须重新制备，依赖同 v29。实测两代直接命名重建均与独立构造的 12 份对象和 6 个工具逐字节一致，含自身 `layout-coff.obj`（232 字节）。原生 `aion-object.exe` 10240 字节，单份汇编基线 9728 字节；九个 AION 函数内容一致，单独对象按 16 字节对齐，代码节从 0x15f0 增至 0x1620，跨过一个 512 字节文件块边界。
 - `node verify-check.cjs` 实际链接后逐槽核对 9113 组（4164 合法、4949 越界），9 处布局返回值和槽故障均在输出前拒绝。`verify-front`、`verify-tools`、`verify-platform`、`verify-ball-native`、`verify-rebuild-ir`、`verify-encode`（均 `node 名称.cjs`）通过。六工具各验 21 个程序，原生小球与 v30 逐字节相同。
 
-## 当前：AION v32 / AION 计算整数 PE 布局
+## AION v32 / AION 计算整数 PE 布局（`d312334`）
 
 - `node aion.cjs batch '[[512,0],[497,1],[498,1],[700,0]]' < layout-image.aion` 返回 1024、1024、1536、0。`layout-image.aion`（26 条、119 字节）槽 0/1 输入函数长度 6..699、是否用槽 0/1；槽 2..6 输出前缀长度、含前缀的代码长度、代码块数、对齐后长度、文件总长，返回值同槽 6。非法时输出和返回值清零。`integer-pe.h` 复核全部槽、返回值与容量后使用计算结果，C 仍负责写文件头、填入初始化代码和函数。
 - 先用 `bash build-tools.sh 旧工具目录名` 过渡；支持 `aion_image` 后用 `bash build-tools.sh --named 工具目录名`。按 v29 重新制备平台层，两代直接命名重建均与独立构造的 13 个对象和 6 个工具逐字节一致。原生 `aion-compile.exe` 9728 字节，含 9 个 AION 函数；首份种子及验收用 Node.js，平台制备用 GCC，复用仍需 Git Bash、binutils 和 MinGW 导入库。
 - `node verify-check.cjs` 链接后实际核对 3520 组（1388 合法、2132 越界），11 处 PE 布局故障均在输出前拦截。`node verify-tools.cjs`、`node verify-platform.cjs` 核验原生管道，六工具各测 22 个程序；20 个 EXE 执行样本含有槽和无槽的 511/512/513 字节边界。`verify-front`、`verify-ball-native`、`verify-rebuild-ir`、`verify-encode`（均 `node 名称.cjs`）通过。
-- 下一步：面向 AI 批量使用，先验证能否在已有原生工具下由 IR 直接生成 v5 的批处理 PE，比较完整文件、输入限制及返回值和全部状态槽。
+
+## 当前：AION v33 / 独立原生批处理编译器
+
+- `node build-check.cjs --batch` 构建 `aion-batch.exe`。从 v32 过渡先用 `bash build-tools.sh 旧工具目录名`，之后用 `bash build-tools.sh --named 工具目录名`。复用时按 v29 重新制备七份平台对象。首份种子和独立验收用 Node.js，平台制备和链接依赖同 v32。已有原生 pack、batch 后，源码到批处理 EXE 只需 Windows x64。Git Bash 在新目录执行 `set -o pipefail; ./aion-pack.exe < ball.aion | ./aion-batch.exe > ball-batch.exe`。编译器只读一份 v1 IR，编译失败诊断走 stderr，退出码同 v21。
+- 产物走 v4 的二进制管道，读到 EOF 后处理 1..256 组，每组 8 个小端 u32，输出为返回值和 8 个新槽。调用方负责超时。对已核验的小球产物用 `{ printf '\x68\x01\0\0\xb4\0\0\0\x05\0\0\0\x04\0\0\0'; printf '\0%.0s' {1..16}; } | timeout 2s ./ball-batch.exe | od -An -tu4 -w36`，得到 `184 365 184 5 4 0 0 0 0`。
+- `layout-batch.aion`（25 条、104 字节）用槽 0 的函数长度算出槽 1..6 的入口长度、代码长度、块数、对齐长度、元数据位置及总长。`batch-pe.h` 固定 v5 的 428 字节管道入口，独立复核后写 PE。只导入 KERNEL32 五个函数；代码 RX、元数据 R、状态 RW。原生批处理编译器 10752 字节。两代直接命名重建各 14 份对象、7 个工具均与参考逐字节一致。
+- `node verify-check.cjs` 核对布局 704 组、1..64 条指令、32 个非法帧和 19 个错误组件；`node verify-tools.cjs`、`node verify-platform.cjs` 各核对七工具 × 23 份源码。批处理 PE 与 v5 逐字节一致，实跑 511/512/513 和 1023/1024/1025 字节代码节、3 组小球、256 组全部状态和 7 种异常输入。`verify-batch`、`verify-front`、`verify-ball-native`、`verify-rebuild-ir`、`verify-encode`（均 `node 名称.cjs`）通过。
+- 下一步：为 AI 提供无需手写二进制的原生批处理管道适配器，把受限十进制状态行与固定宽度字节流互转，以独立预期核对满载、越界及诊断。
