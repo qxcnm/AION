@@ -15,8 +15,9 @@ function kernel(name) {
   if (name === 'codec') return require('./ir.cjs').codecSource();
   if (name === 'validate') return validatorSource();
   const layout = layoutKernels.includes(name);
-  if (!layout && !kernels.includes(name)) throw new Error('unknown encoder');
-  const file = path.join(__dirname, `${layout ? 'layout' : 'encode'}-${name}.aion`);
+  if (!layout && !kernels.includes(name) && name !== 'digit') throw new Error('unknown encoder');
+  const prefix = name === 'digit' ? 'parse' : layout ? 'layout' : 'encode';
+  const file = path.join(__dirname, `${prefix}-${name}.aion`);
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error(`invalid encoder: ${name}`);
   return fs.readFileSync(file, 'latin1');

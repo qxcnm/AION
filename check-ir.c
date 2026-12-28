@@ -6,7 +6,12 @@ extern uint32_t aion_codec(uint32_t state[8]);
 extern uint32_t aion_validate(uint32_t state[8]);
 
 enum { HEADER = 6, WIDTH = 5, CRC = 4, LIMIT = 64, MAX_BYTES = HEADER + WIDTH * LIMIT + CRC };
+#ifdef AION_PACK
+enum { SOURCE_LIMIT = 1024 };
+static BYTE input[SOURCE_LIMIT + 1];
+#else
 static BYTE input[MAX_BYTES + 1];
+#endif
 static char output[8192];
 static DWORD used;
 #ifndef AION_LAYOUT
@@ -34,7 +39,7 @@ static void number(uint32_t n) {
 }
 
 static void finish(UINT status) {
-#ifdef AION_COMPILE
+#if defined(AION_COMPILE) || defined(AION_PACK)
     HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
 #else
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -48,21 +53,43 @@ static void finish(UINT status) {
     ExitProcess(status);
 }
 
+#ifdef AION_PACK
+#define LOCATION "line"
+#define INPUT_HINT "redirect AION source to stdin"
+#else
+#define LOCATION "row"
+#define INPUT_HINT "redirect an AION IR file to stdin"
+#endif
+
 static void fail(UINT status, const char *reason, uint32_t row) {
     used = 0;
     text("{\"ok\":false,\"error\":\"");
-    if (row) { text("row "); number(row); text(": "); }
+    if (row) { text(LOCATION " "); number(row); text(": "); }
     text(reason);
     put('"');
-    if (row) { text(",\"row\":"); number(row); }
+    if (row) { text(",\"" LOCATION "\":"); number(row); }
     put('}');
     finish(status);
 }
 
+#if defined(AION_PACK) || defined(AION_COMPILE)
+static void emit_binary(const BYTE *bytes, DWORD size) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD type = GetFileType(out);
+    if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) fail(1, "redirect binary stdout", 0);
+    for (DWORD pos = 0; pos < size;) {
+        DWORD n = 0;
+        if (!WriteFile(out, bytes + pos, size - pos, &n, NULL) || !n) fail(1, "write failed", 0);
+        pos += n;
+    }
+    ExitProcess(0);
+}
+#endif
+
 static DWORD read_input(void) {
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     DWORD type = GetFileType(in);
-    if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) fail(1, "redirect an AION IR file to stdin", 0);
+    if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) fail(1, INPUT_HINT, 0);
     ULONGLONG start_time = GetTickCount64();
     DWORD size = 0;
     while (size < sizeof input) {
@@ -92,6 +119,18 @@ static uint32_t little32(const BYTE *p) {
     return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+static uint32_t frame_crc(DWORD end) {
+    uint32_t crc = UINT32_MAX;
+    for (DWORD i = 0; i < end; ++i) {
+        crc ^= input[i];
+        for (int j = 0; j < 8; ++j) crc = (crc >> 1) ^ ((0u - (crc & 1u)) & 0xedb88320u);
+    }
+    return ~crc;
+}
+
+#ifdef AION_PACK
+#include "flat-source.h"
+#else
 static uint32_t check_frame(DWORD size) {
     if (size < HEADER + CRC || size > MAX_BYTES) fail(2, "invalid IR size", 0);
     if (little32(input) != 0x4e4f4941u) fail(2, "invalid IR magic", 0);
@@ -99,12 +138,7 @@ static uint32_t check_frame(DWORD size) {
     uint32_t count = input[5];
     if (!count || count > LIMIT) fail(2, "expected 1..64 IR records", 0);
     if (size != HEADER + WIDTH * count + CRC) fail(2, "IR length mismatch", 0);
-    uint32_t crc = UINT32_MAX;
-    for (DWORD i = 0; i < size - CRC; ++i) {
-        crc ^= input[i];
-        for (int j = 0; j < 8; ++j) crc = (crc >> 1) ^ ((0u - (crc & 1u)) & 0xedb88320u);
-    }
-    if (~crc != little32(input + size - CRC)) fail(2, "IR checksum mismatch", 0);
+    if (frame_crc(size - CRC) != little32(input + size - CRC)) fail(2, "IR checksum mismatch", 0);
     return count;
 }
 
@@ -123,6 +157,7 @@ static void decode(uint32_t count) {
         records[i].value = s[1];
     }
 }
+#endif
 
 static void validate(uint32_t count) {
     for (uint32_t i = 0; i < count; ++i) {
@@ -270,9 +305,6 @@ static void encode(uint32_t count) {
 #include "integer-pe.h"
 
 static void emit_program(uint32_t count) {
-    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
-    DWORD type = GetFileType(out);
-    if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) fail(1, "redirect binary stdout", 0);
     BOOL slots = FALSE;
     for (uint32_t i = 0; i < count; ++i) {
         if (records[i].id >= 6 && records[i].id <= 8) slots = TRUE;
@@ -281,12 +313,7 @@ static void emit_program(uint32_t count) {
     if (length > sizeof code) fail(1, "code exceeds buffer", 0);
     DWORD size = build_image(code, length, slots);
     if (!size) fail(1, "invalid program size", 0);
-    for (DWORD pos = 0; pos < size;) {
-        DWORD n = 0;
-        if (!WriteFile(out, (const BYTE *)&image + pos, size - pos, &n, NULL) || !n) fail(1, "write failed", 0);
-        pos += n;
-    }
-    ExitProcess(0);
+    emit_binary((const BYTE *)&image, size);
 }
 #else
 static void hex_code(uint32_t size) {
@@ -301,10 +328,16 @@ static void hex_code(uint32_t size) {
 
 void start(void) {
     DWORD size = read_input();
+#ifdef AION_PACK
+    uint32_t count = parse_source(size);
+#else
     uint32_t count = check_frame(size);
     decode(count);
+#endif
     validate(count);
-#ifdef AION_COMPILE
+#ifdef AION_PACK
+    pack_records(count);
+#elif defined(AION_COMPILE)
     layout(count);
     encode(count);
     emit_program(count);

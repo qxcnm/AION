@@ -309,4 +309,5 @@ async function main() {
   for (const mode of ['check', 'layout', 'encode', 'compile']) await verify(mode);
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { inspect, checkImage, pipe };

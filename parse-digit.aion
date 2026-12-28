@@ -1,0 +1,29 @@
+set 0
+store 2
+load 1
+sub 48
+store 4
+gt 9
+store 3
+ifz
+  load 0
+  gt 429496729
+  store 5
+  load 0
+  sub 429496729
+  ifz
+    load 4
+    gt 5
+    store 5
+  end
+  load 5
+  mul 2
+  store 3
+  ifz
+    load 0
+    mul 10
+    plus 4
+    store 2
+  end
+end
+load 3
