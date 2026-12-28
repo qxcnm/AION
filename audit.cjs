@@ -7,12 +7,7 @@ const { compileStep } = require('./seed.cjs');
 const { batch } = require('./batch.cjs');
 const { measureMany, MAX_PROGRAMS } = require('./layout.cjs');
 
-// [kernel, operation ID, encoded length]
-const forms = {
-  set: ['imm', 1, 5], add: ['imm', 2, 5], sub: ['imm', 3, 5], and: ['imm', 4, 5], mul: ['imm', 5, 6],
-  load: ['slot', 6, 3], store: ['slot', 7, 3], plus: ['slot', 8, 3], shr: ['slot', 9, 3],
-  gt: ['flow', 10, 11], skipz: ['flow', 11, 8], skipnz: ['flow', 12, 8], ret: ['flow', 13, 1],
-};
+const { forms } = require('./records.cjs');
 
 const kernels = Object.freeze(['imm', 'slot', 'flow']);
 const layoutKernels = Object.freeze(['width', 'scan', 'fixup']);

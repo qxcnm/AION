@@ -27,6 +27,17 @@ function table(text, line) {
   });
 }
 
+function instructionError(op, value, index, count) {
+  if (!op) return 'invalid instruction';
+  if ((index === 0) !== (op === 'set')) return 'set required only at start';
+  if ((op === 'load' || op === 'store' || op === 'plus') && value > 7) return 'expected slot 0..7';
+  if (op === 'shr' && value > 31) return 'expected shift 0..31';
+  if (count !== null && (op === 'skipz' || op === 'skipnz') && (!value || index + 1 + value > count)) {
+    return 'invalid forward skip';
+  }
+  return null;
+}
+
 function parse(source) {
   if (typeof source !== 'string' || source.length > MAX_BYTES) {
     throw new SyntaxError('expected at most 1024 ASCII bytes');
@@ -39,11 +50,8 @@ function parse(source) {
 
   function emit(op, value, line, row) {
     if (program.length === MAX_OPS) fail(line, 'expanded program exceeds 64 instructions', row);
-    if ((program.length === 0) !== (op === 'set')) fail(line, 'set required only at start', row);
-    if ((op === 'load' || op === 'store' || op === 'plus') && value > 7) {
-      fail(line, 'expected slot 0..7', row);
-    }
-    if (op === 'shr' && value > 31) fail(line, 'expected shift 0..31', row);
+    const error = instructionError(op, value, program.length, structured ? null : lines.length);
+    if (error) fail(line, error, row);
     program.push({ op, value });
   }
 
@@ -76,10 +84,7 @@ function parse(source) {
       const [, op, field] = match;
       const value = field[0] === '$' ? args?.[Number(field[1])] : number(field, line, row);
       if (value === undefined) fail(line, 'unknown column', row);
-      if (op === 'skipz' || op === 'skipnz') {
-        if (structured) fail(line, 'explicit skip in structured program');
-        if (!value || line + value > lines.length) fail(line, 'invalid forward skip');
-      }
+      if (structured && (op === 'skipz' || op === 'skipnz')) fail(line, 'explicit skip in structured program');
       emit(op, value, line, row);
     }
     if (start) fail(start, 'missing end', row);
@@ -89,4 +94,4 @@ function parse(source) {
   return program;
 }
 
-module.exports = { parse, MAX_BYTES, MAX_OPS };
+module.exports = { parse, instructionError, MAX_BYTES, MAX_OPS };

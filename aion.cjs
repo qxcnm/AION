@@ -43,6 +43,11 @@ function run(image) {
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
+  if (action === 'records' && args.length === 0) {
+    const { validateRecords, MAX_RECORD_BYTES } = require('./records.cjs');
+    console.log(JSON.stringify(validateRecords(await readSource(MAX_RECORD_BYTES))));
+    return;
+  }
   if (action === 'layouts' && args.length === 0) {
     const { layouts } = require('./audit.cjs');
     const input = await readSource(4096);
@@ -67,7 +72,7 @@ async function main() {
     return;
   }
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
-    throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | rebuild JSON_ROWS | rebuild-layout JSON_ROWS < source.aion; node aion.cjs layouts < sources.json');
+    throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | rebuild JSON_ROWS | rebuild-layout JSON_ROWS < source.aion; node aion.cjs layouts < sources.json; node aion.cjs records < records.json');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {
@@ -77,8 +82,10 @@ async function main() {
   });
   const { program, stepBytes, image } = build(await readSource(), state);
   const result = { ok: true, instructions: program.length, stepBytes };
-  if (action === 'check') result.expanded = program.map(({ op, value }) => `${op} ${value}`);
-  else result.result = run(image);
+  if (action === 'check') {
+    result.expanded = program.map(({ op, value }) => `${op} ${value}`);
+    result.records = require('./records.cjs').toRecords(program);
+  } else result.result = run(image);
   console.log(JSON.stringify(result));
 }
 
