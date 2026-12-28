@@ -6,8 +6,7 @@ const { parse, MAX_BYTES } = require('./parse.cjs');
 const { compileStep } = require('./seed.cjs');
 const { batch } = require('./batch.cjs');
 const { measureMany, MAX_PROGRAMS } = require('./layout.cjs');
-
-const { forms } = require('./records.cjs');
+const { forms, recordPrograms } = require('./records.cjs');
 
 const kernels = Object.freeze(['imm', 'slot', 'flow']);
 const layoutKernels = Object.freeze(['width', 'scan', 'fixup']);
@@ -25,6 +24,14 @@ function seedRows(name, text) {
   return batch(kernel(name), text).rows;
 }
 
+function withReturn({ program, targets, ids }) {
+  return {
+    program: [...program, { op: 'ret', value: 0 }],
+    targets: [...targets, null],
+    ids: [...ids, forms.ret[1]],
+  };
+}
+
 function prepare(sources) {
   if (!Array.isArray(sources) || !sources.length || sources.length > MAX_PROGRAMS) {
     throw new SyntaxError('expected 1..3 programs');
@@ -38,10 +45,9 @@ function prepare(sources) {
       error.program = index + 1;
       throw error;
     }
-    program.push({ op: 'ret', value: 0 });
     const targets = program.map(({ op, value }, i) =>
       op === 'skipz' || op === 'skipnz' ? i + 1 + value : null);
-    return { program, targets, ids: program.map(({ op }) => forms[op][1]) };
+    return withReturn({ program, targets, ids: program.map(({ op }) => forms[op][1]) });
   });
 }
 
@@ -107,15 +113,27 @@ function audit(source, place) {
   return compare(source, candidates([source], seedRows, place)[0]);
 }
 
-function placedCandidates(sources, runRows) {
-  const prepared = prepare(sources);
+function placeAndEncode(prepared, runRows) {
   const measured = measureMany(prepared, (name, inputs) => runRows(name, JSON.stringify(inputs)));
   const outputs = encode(prepared, runRows, measured);
   return { prepared, measured, outputs };
 }
 
+function placedCandidates(sources, runRows) {
+  return placeAndEncode(prepare(sources), runRows);
+}
+
+function recordLayouts(text) {
+  const programs = recordPrograms(text);
+  const sources = programs.map(({ program }) => program.map(({ op, value }) => `${op} ${value}`).join('\n'));
+  return reports(sources, placeAndEncode(programs.map(withReturn), seedRows));
+}
+
 function layouts(sources) {
-  const { prepared, measured, outputs } = placedCandidates(sources, seedRows);
+  return reports(sources, placedCandidates(sources, seedRows));
+}
+
+function reports(sources, { prepared, measured, outputs }) {
   return outputs.map((output, index) => {
     const result = compare(sources[index], output);
     const { targets } = prepared[index];
@@ -133,4 +151,4 @@ function layout(source) {
   return layouts([source])[0];
 }
 
-module.exports = { audit, layout, layouts, candidate, candidates, placedCandidates, kernel, kernels, layoutKernels };
+module.exports = { audit, layout, layouts, recordLayouts, candidate, candidates, placedCandidates, kernel, kernels, layoutKernels };

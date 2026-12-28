@@ -48,6 +48,13 @@ async function main() {
     console.log(JSON.stringify(validateRecords(await readSource(MAX_RECORD_BYTES))));
     return;
   }
+  if (action === 'record-layouts' && args.length === 0) {
+    const { MAX_GROUP_BYTES } = require('./records.cjs');
+    const { recordLayouts } = require('./audit.cjs');
+    const programs = recordLayouts(await readSource(MAX_GROUP_BYTES));
+    console.log(JSON.stringify({ ok: true, programs }));
+    return;
+  }
   if (action === 'layouts' && args.length === 0) {
     const { layouts } = require('./audit.cjs');
     const input = await readSource(4096);
@@ -72,7 +79,8 @@ async function main() {
     return;
   }
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
-    throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | rebuild JSON_ROWS | rebuild-layout JSON_ROWS < source.aion; node aion.cjs layouts < sources.json; node aion.cjs records < records.json');
+    throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | ' +
+      'rebuild JSON_ROWS | rebuild-layout JSON_ROWS < source.aion; node aion.cjs layouts | records | record-layouts < input.json');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {

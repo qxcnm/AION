@@ -91,9 +91,14 @@
 - `node aion.cjs rebuild-layout '[[360,180,5,4],[585,360,5,4],[720,0,5,4,6,0,4294967295]]' < ball.aion`。按 `components` 顺序分别重建编码和布局两组，每组只使用当前代已校验的组件。前两代依次生成下一代，第三代生成目标批处理 EXE。Node.js 仍负责种子、源码解析与展开、目标索引、批次与进程调度、拼接、PE 封装和逐项复核；`rebuild` 作为 v7 对照。
 - 三代每代 6 个 EXE（4×2048、2×1536 字节）逐字节相同。同一代复用文件，启动前逐次检查。小球实测 35 次组件调用和 1 次目标启动，返回 184、356、4；翻转宽度、前缀和、跳距、编码及复用时磁盘内容共 8 个故障均被拦截。最长跳距 682 字节在受限 PATH 下通过。上述小球输入交替计时 3 轮，CLI 中位 `rebuild` 1416 ms、`rebuild-layout` 3772 ms。
 
-## 当前：AION v11 / 数字记录校验
+## AION v11 / 数字记录校验（`8a01f10`）
 
 - `check` 输出 `records`。Git Bash：`node aion.cjs records <<< '[[1,1],[12,1],[2,10]]'` 返回展开指令及第 2 条跳到第 4 条（返回）。输入限 2048 字节、1..64 对 `[编号,u32]`。`records.cjs` 中 `forms` 依次编号 1..12：set/add/sub/and/mul/load/store/plus/shr/gt/skipz/skipnz，13 为内部 ret，拒绝输入。只启动固定校验器，输入记录只作数据。
-- `validate-record.aion` 展开 63 条。槽 0..3 为编号、操作数、从零起的位置、程序长度。返回值及槽 5 为 0 才有效；仅有效分支读取槽 4 的零基目标，非法记录可能留下试算值。宿主用解析器的规则核对每行的判定与目标，整批通过才输出；CLI 编号从 1 起。
-- `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs` 全通过。独立判定 9094 组（含 8320 组分支位置与跳距组合）；故障注入、三代重建校验器、14 个程序往返均通过。展开 ASCII 共 3430 字节，紧凑 JSON 数对 3090 字节，未测模型用量。历史 v0 五个、v2 窗口 EXE 一致。
-- 下一步：让校验器输出的目标索引驱动原生布局，分程序合批、独立核对分支目标，接入前先验证错位与错误拒绝。
+- `validate-record.aion` 展开 63 条。槽 0..3 为编号、操作数、从零起的位置、程序长度。返回值及槽 5 为 0 才有效；仅有效记录采用槽 4 的零基分支目标（非分支为 0），非法记录可能留下试算值。宿主用解析器的规则核对每行的判定与目标，整批通过才输出；CLI 编号从 1 起。
+- 独立判定 9094 组（含 8320 组分支位置与跳距组合）；故障注入、三代重建校验器、14 个程序往返均通过。展开 ASCII 共 3430 字节，紧凑 JSON 数对 3090 字节，未测模型用量。
+
+## 当前：AION v12 / 数字记录直接驱动布局
+
+- `node aion.cjs record-layouts <<< '[[[1,0],[11,1],[7,2]],[[1,0],[12,2],[10,5],[9,6]]]'` 分别跳过 3、14 字节。标准输入限 4096 字节，1..3 个程序，各 1..64 条。每程序从零计位置，槽 7 携带程序号。合批校验回传的身份、判定及目标，全部通过才将槽 4 交给布局和编码。仅运行固定组件，候选字节作数据；还原的文本仅供种子独立比对。`layouts` 和 `rebuild-layout` 保留既有路径。
+- `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs` 通过。满载 192 条、跨程序相同记录错位、合法范围内的错误目标和各位置越界拒绝均实测。小球、筛选器和校验器的数字与文本布局报告一致。v0 五个及 v2 窗口 EXE 与历史一致。
+- 下一步：在保留六组件基线的条件下，将记录校验器作为第七个受校验组件接入三代重建；逐代验证实际调用、异常拦截及输出。
