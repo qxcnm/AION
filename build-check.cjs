@@ -26,7 +26,10 @@ function build(mode = 'check') {
     options.push('-DAION_ENCODE');
   }
   if (mode === 'compile' || mode === 'object') options.push('-DAION_COMPILE');
-  if (mode === 'object') options.push('-DAION_OBJECT');
+  if (mode === 'object') {
+    groups.push(['coff']);
+    options.push('-DAION_OBJECT');
+  }
   const names = groups.flat();
   const sources = names.map(kernel);
   const outputs = [];

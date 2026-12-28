@@ -78,14 +78,14 @@ function verify() {
     built.push(second.dir);
     compare(second.dir, expected);
     for (const dir of built) assert.deepEqual(fs.readdirSync(dir).sort(), [...expected.keys()].sort());
-    console.log('PASS 2 relink generations, all 17 files match full source build without Node, compiler or assembler on PATH');
+    console.log('PASS 2 relink generations, all 18 files match full source build without Node, compiler or assembler on PATH');
     checkSuite(second.dir);
 
     const direct = run(root, ['--named', second.name, ...reuse]);
     built.push(direct.dir);
     compare(direct.dir, expected);
     assert.deepEqual(fs.readdirSync(direct.dir).sort(), [...expected.keys()].sort());
-    console.log('PASS direct component symbols reproduce all 17 files in the isolated build');
+    console.log('PASS direct component symbols reproduce all 18 files in the isolated build');
 
     const file = path.join(root, 'parse-digit.aion');
     const source = fs.readFileSync(file, 'latin1').trimEnd() + '\nadd 0\n';

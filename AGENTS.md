@@ -193,9 +193,15 @@
 - 摘要覆盖两个构建脚本、`check-ir.c`、三个项目头文件及六个对象；先复制平台对象到本轮新目录，再核验，匹配才编译 `.aion` 并链接。脚本与外部工具链须可信。`node verify-platform.cjs` 拦截错误及畸形摘要、越界目录、对象和头文件改动；只给 `parse-digit.aion` 追加 `add 0` 时仅对应对象和前端 EXE 改变。
 - 构建 PATH 排除 `node/gcc/cc/clang/as`，两代各 17 个文件均与独立参考逐字节一致。六工具各验 20 份源码，5 个程序实跑及 6 个拒绝测试通过；`node verify-tools.cjs`、`node verify-ball-native.cjs` 回归通过（两窗口第 53 帧像素一致）。同一对种子交替串行 3 轮，含 Bash 启动、排除事后比对的中位时间：全量 28.735 秒，复用 19.600 秒；首次制备另计，单次 12.867 秒。
 
-## 当前：AION v30 / 原生组件符号
+## AION v30 / 原生组件符号（`7e2c7d6`）
 
 - Git Bash：先用 `bash build-tools.sh 旧工具目录名` 从 v29 过渡。已有 v30 的 pack/object 后用 `bash build-tools.sh --named 工具目录名` 或 `bash build-ball.sh --named 工具目录名`。前者可追加 `--reuse 平台目录名 摘要`，脚本和头文件已变，须按 v29 重新制备平台层。省去 `dd` 和符号改写；仍用 `od/cmp/nm` 等独立核对头和完整符号记录，依赖见 v29。
 - `aion-object.exe` 接受普通 IR（默认 `aion_step`）或 13 个固定组件名之一加 LF 和单份 IR（总长上限 344 字节）。例如 `{ printf 'aion_tick\n'; ./aion-pack.exe < ball.aion; } | ./aion-object.exe > ball.obj`，使用 `set -o pipefail`。IR 校验和仅覆盖原帧；脚本在链接前独立核对期望名称。`step-coff.h` 用编号查表替换初始化的静态指针，去掉额外的 `.data/.reloc`，工具 10752→9728 字节，仍只导入 9 个 KERNEL32 函数。
 - `node verify-check.cjs`、`node verify-tools.cjs`、`node verify-platform.cjs`、`node verify-ball-native.cjs` 通过。覆盖 13 个命名对象、796 字节最大对象、18 个非法请求、合法等长符号错配拦截；三个窗口各 4096 帧、82 次碰撞，第 53 帧逐像素一致。小球 EXE 与 v26 完全相同。v30 同一对种子复用同一平台，交替串行 3 轮，构建中位数脚本改名 10.984 秒、直接命名 7.973 秒，六轮各 17 份文件一致。
-- 下一步：用 AION 自身计算 COFF 的代码对齐、符号表位置、字符串表和文件大小，C 层独立验证，覆盖长度边界和新组件自身重建。
+
+## 当前：AION v31 / AION 计算 COFF 布局
+
+- `node aion.cjs batch '[[6,8],[699,13],[700,8]]' < layout-coff.aion` 返回 90、796、0。`layout-coff.aion`（28 条、138 字节）槽 0/1 输入函数长度 6..699、符号长度 8..13；槽 2..5 输出符号表文件偏移、字符串表文件偏移、字符串表大小和文件总长。返回值同槽 5，非法输入清零四个输出，槽 6/7 保留。`step-coff.h` 独立核对全部槽和返回值，再用结果定位、写出 COFF。
+- 用 `bash build-tools.sh 旧工具目录名` 过渡一次；v31 支持第 14 个命名符号 `aion_coff` 后用 `bash build-tools.sh --named 工具目录名`。复用平台须重新制备，依赖同 v29。实测两代直接命名重建均与独立构造的 12 份对象和 6 个工具逐字节一致，含自身 `layout-coff.obj`（232 字节）。原生 `aion-object.exe` 10240 字节，单份汇编基线 9728 字节；九个 AION 函数内容一致，单独对象按 16 字节对齐，代码节从 0x15f0 增至 0x1620，跨过一个 512 字节文件块边界。
+- `node verify-check.cjs` 实际链接后逐槽核对 9113 组（4164 合法、4949 越界），9 处布局返回值和槽故障均在输出前拒绝。`verify-front`、`verify-tools`、`verify-platform`、`verify-ball-native`、`verify-rebuild-ir`、`verify-encode`（均 `node 名称.cjs`）通过。六工具各验 21 个程序，原生小球与 v30 逐字节相同。
+- 下一步：让 AION 计算整数 PE 的状态初始化前缀、代码节长度、文件块数和总长，独立验证有槽和无槽的 511/512/513 字节边界。

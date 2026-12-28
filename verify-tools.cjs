@@ -14,7 +14,7 @@ const components = {
   'ir-codec': 'codec', 'validate-record': 'validate',
   'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell',
   'layout-width': 'width', 'layout-scan': 'scan', 'layout-fixup': 'fixup',
-  'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
+  'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow', 'layout-coff': 'coff',
 };
 const names = Object.keys(components);
 const recipes = {
@@ -43,7 +43,7 @@ function reference() {
       const tool = `aion-${mode}.exe`;
       const selected = names.filter(name => name === 'ir-codec' || name === 'validate-record' ||
         (name.startsWith('parse-') && features.includes('PACK')) ||
-        (name.startsWith('layout-') && features.includes('LAYOUT')) ||
+        (name.startsWith('layout-') && features.includes(name === 'layout-coff' ? 'OBJECT' : 'LAYOUT')) ||
         (name.startsWith('encode-') && features.includes('ENCODE')));
       const defs = features.map(feature => `-DAION_${feature}`);
       execFileSync('gcc', ['-std=c11', '-m64', '-Os', '-Wall', '-Wextra', '-Werror', '-Wl,--no-insert-timestamp',
@@ -185,7 +185,7 @@ function verify() {
     const third = rebuild(dir, path.basename(second));
     stages.push(third);
     compare(third, expected);
-    console.log('PASS generation 2 and 3 without Node: 11 COFF objects and all 6 EXEs match independent reference');
+    console.log(`PASS generation 2 and 3 without Node: ${names.length} COFF objects and all 6 EXEs match independent reference`);
     checkSuite(third);
   } finally {
     for (const stage of stages) remove(stage, files);

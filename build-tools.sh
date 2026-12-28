@@ -11,7 +11,7 @@ common=(ir-codec validate-record)
 front=(parse-digit parse-block parse-cell)
 layout=(layout-width layout-scan layout-fixup)
 encoders=(encode-imm encode-slot encode-flow)
-components=("${common[@]}" "${front[@]}" "${layout[@]}" "${encoders[@]}")
+components=("${common[@]}" "${front[@]}" "${layout[@]}" "${encoders[@]}" layout-coff)
 
 platform_pin() {
     local sources objects
@@ -31,7 +31,10 @@ build_tool() {
             files+=("${layout[@]}" "${encoders[@]}")
             defs=(-DAION_LAYOUT -DAION_ENCODE)
             if [[ $mode != encode ]]; then defs+=(-DAION_COMPILE); fi
-            if [[ $mode == object ]]; then defs+=(-DAION_OBJECT); fi
+            if [[ $mode == object ]]; then
+                files+=(layout-coff)
+                defs+=(-DAION_OBJECT)
+            fi
             ;;
         *) die 'unknown tool' ;;
     esac

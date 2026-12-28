@@ -177,6 +177,7 @@ async function checkNamedObjects(file) {
     start: 'init', ball: 'tick', 'ir-codec': 'codec', 'validate-record': 'validate',
     'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell', 'layout-width': 'width',
     'layout-scan': 'scan', 'layout-fixup': 'fixup', 'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
+    'layout-coff': 'coff',
   };
   const request = (name, bytes) => Buffer.concat([Buffer.from(name + '\n'), bytes]);
   for (const [name, role] of Object.entries(roles)) {
@@ -199,7 +200,23 @@ async function checkNamedObjects(file) {
   assert.match(check(file, request('aion_tick', edit(ir, 12, 8)), 2).error, /expected slot/);
   largest[100] ^= 1;
   assert.match(check(file, largest, 2).error, /checksum/);
-  console.log('PASS 13 named components, fragmented 344-byte request, 796-byte COFF and 18 invalid requests');
+  console.log(`PASS ${Object.keys(roles).length} named components, fragmented 344-byte request, 796-byte COFF and 18 invalid requests`);
+}
+
+function coffVectors() {
+  const inputs = [], expected = [];
+  const lengths = [...Array.from({ length: 694 }, (_, i) => i + 6), 0, 1, 5, 700, 701, 0x80000000, 0xffffffff];
+  for (const length of lengths) {
+    for (const n of [0, 1, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0x80000000, 0xffffffff]) {
+      inputs.push([length, n, 9, 12, 99, 1, 77, 88]);
+      const valid = length >= 6 && length <= 699 && n >= 8 && n <= 13;
+      const symbol = 60 + Math.ceil(length / 4) * 4;
+      const table = symbol + 18, size = n === 8 ? 4 : n + 5;
+      const fields = valid ? [symbol, table, size, table + size] : [0, 0, 0, 0];
+      expected.push([fields[3], length, n, ...fields, 77, 88]);
+    }
+  }
+  return ['layout-coff', inputs, expected];
 }
 
 function checkObjects(file) {
@@ -218,6 +235,7 @@ function checkObjects(file) {
       [184, 365, 184, 5, 4, 0, 0, 0, 0], [356, 590, 356, 5, 0xfffffffc, 0, 12, 1, 0],
       [4, 715, 4, 0xfffffffb, 4, 6, 12, 1, 0],
     ]],
+    coffVectors(),
     ['eligible', states, states.map(s => {
       const ok = i => s[i] >= 1 && s[i] <= 64 && s[i + 1] === 0;
       const mask = Number(ok(0)) + 2 * Number(ok(2)) + 4 * Number(ok(4));
@@ -237,17 +255,23 @@ function checkObjects(file) {
       execFileSync('gcc', ['-std=c11', '-m64', '-Os', '-Wall', '-Wextra', '-Werror', '-nostdlib', '-s',
         '-Wl,--no-insert-timestamp', '-Wl,--entry=start', '-o', exe, path.join(__dirname, 'batch.c'), obj, '-lkernel32'], tools);
       assert.ok(fs.readFileSync(exe).includes(compileStep(source)));
-      const input = Buffer.alloc(inputs.length * 32);
-      inputs.forEach((state, i) => state.forEach((n, j) => input.writeUInt32LE(n, 32 * i + 4 * j)));
-      const output = execFileSync(exe, [], { ...options, cwd, input, timeout: 2000, maxBuffer: 9216 });
-      assert.equal(output.length, expected.length * 36);
-      assert.deepEqual(Array.from({ length: output.length / 4 }, (_, i) => output.readUInt32LE(i * 4)), expected.flat());
+      assert.equal(expected.length, inputs.length);
+      for (let start = 0; start < inputs.length; start += 256) {
+        const rows = inputs.slice(start, start + 256);
+        const input = Buffer.alloc(rows.length * 32);
+        rows.forEach((state, i) => state.forEach((n, j) => input.writeUInt32LE(n, 32 * i + 4 * j)));
+        const output = execFileSync(exe, [], { ...options, cwd, input, timeout: 2000, maxBuffer: 9216 });
+        assert.equal(output.length, rows.length * 36);
+        const actual = Array.from({ length: output.length / 4 }, (_, i) => output.readUInt32LE(i * 4));
+        assert.deepEqual(actual, expected.slice(start, start + 256).flat());
+      }
+      console.log(`PASS ${name}: ${inputs.length} linked Win64 calls, all slots and return values`);
     } finally {
       fs.rmSync(exe, { force: true });
       fs.unlinkSync(obj);
     }
   }
-  console.log('PASS COFF: 20 fixtures, one defined symbol, no relocations, 259 linked Win64 calls');
+  console.log('PASS COFF: 21 fixtures, one defined symbol, no relocations');
 }
 
 function checkLengths(file, mode) {
@@ -295,7 +319,15 @@ function checkDisagreements(dir, mode) {
     ['width', /width disagreement/], ['scan', /block size disagreement/], ['fixup', /layout disagreement/],
   ];
   const binary = mode === 'compile' || mode === 'object';
-  if (mode === 'object') flags.push('-DAION_OBJECT');
+  if (mode === 'object') {
+    flags.push('-DAION_OBJECT');
+    components.push('coff');
+    const source = kernel('coff').trimEnd();
+    faults.push(['coff', /COFF layout disagreement/, source + '\nadd 1']);
+    for (let slot = 0; slot < 8; ++slot) {
+      faults.push(['coff', /COFF layout disagreement/, `${source}\nadd 1\nstore ${slot}\nsub 1`]);
+    }
+  }
   if (binary) {
     flags.push('-DAION_COMPILE');
     faults.push(['codec', /IR codec disagreement/], ['validate', /validator disagreement/, 'set 1']);
