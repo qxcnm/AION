@@ -142,7 +142,7 @@ function checkSuite(dir) {
     assert.match(run(mode, damaged, 2).error, /checksum/);
   }
   assert.match(run('pack', '', 2).error, /1\.\.64/);
-  console.log(`PASS generation 3: 6 tools x ${examples.length} sources, ${exits.size} verified runs and 6 clean failures`);
+  console.log(`PASS 6 tools x ${examples.length} sources, ${exits.size} verified runs and 6 clean failures`);
 }
 
 function verify() {
@@ -194,4 +194,4 @@ function verify() {
 }
 
 if (require.main === module) verify();
-module.exports = { compare, reference };
+module.exports = { compare, reference, checkSuite, sources, remove };

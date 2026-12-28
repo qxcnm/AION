@@ -182,8 +182,14 @@
 - Git Bash 在根目录运行 `bash build-tools.sh 工具目录名`，本地可信目录提供 `aion-pack.exe` 与 `aion-object.exe`，脚本打印新目录。`native-build.sh` 供它和 `build-ball.sh` 共用，限定源码和 COFF 符号映射，保留原代码节；8 字节 `aion_imm` 内联，长名放入字符串表，链接前核对头、符号和代码区。后续构建需 Git Bash、MinGW-w64 GCC、nm 等，首次种子和独立验收仍用 Node.js。
 - `node verify-tools.cjs` 在无 Node.js 的构建 PATH 中运行两次重建。第二代启动前，核对按种子独立构造并经相同 GCC 链接的参考产物。第二代和第三代的 11 个 COFF 对象和 2 个 EXE 均与参考逐字节一致，两个 EXE 各 9216 字节。非法源码拒绝、清理、短名损坏检测通过。第三代工具处理 11 个组件和两个小球函数，实测重建的窗口及两份目标文件与 v26 一致，4096 帧、82 次碰撞和实际交互通过。v26 的 18 组加本轮验收共 19 组通过。
 
-## 当前：AION v28 / 全套原生工具重建
+## AION v28 / 全套原生工具重建（`50f078a`）
 
 - `bash build-tools.sh 工具目录名` 仍只需两份可信 AION 工具（pack、object）作为种子。在根目录把 11 个组件各编译一次，链接出 `aion-{pack,check,layout,encode,compile,object}.exe` 六个工具。构建使用 Git Bash、MinGW-w64 GCC 和 binutils；C 仍承担解析调度、平台接口、复核和文件封装。运行单个工具仅需 Windows x64。
 - `node verify-tools.cjs` 在无 Node 的构建 PATH 下完成两轮，第二代和第三代各 17 个文件均与独立构造并经同一 GCC 链接的参考逐字节一致。第三代六工具在无 Node/GCC 的 PATH 下各处理 20 份合法样本，核验 IR、检查报告、布局、代码、目标文件和完整 EXE。5 个已比对的整数程序执行结果为 32、22、28、25、16；六工具均拒绝非法输入。源码错误及最后一个工具链接失败时均清掉整轮临时目录。交付样例 `select-sum.aion` 生成 115 字节 IR、196 字节 COFF、1024 字节 EXE，实跑返回 16。
-- 下一步：实验拆分 C 平台层编译与链接，在固定可信的平台目标文件下用 AION 工具和链接器重建，验证能否省去每轮 GCC 编译，保留全量源码重建作基线。
+
+## 当前：AION v29 / 复用可信平台目标文件
+
+- Git Bash：在可信环境用 `bash build-tools.sh --prepare-platform` 以 MinGW-w64 GCC 编译六份 C 平台对象，打印目录名和 64 位十六进制 SHA-256 摘要。单独保管此摘要。`bash build-tools.sh 工具目录名 --reuse 平台目录名 摘要` 用 v28 同一对可信种子、Git Bash 工具、`nm`、`ld` 和 MinGW 的 `libkernel32.a` 重建全部工具。首次种子及独立验收仍用 Node.js，保留 v28 全量源码构建。
+- 摘要覆盖两个构建脚本、`check-ir.c`、三个项目头文件及六个对象；先复制平台对象到本轮新目录，再核验，匹配才编译 `.aion` 并链接。脚本与外部工具链须可信。`node verify-platform.cjs` 拦截错误及畸形摘要、越界目录、对象和头文件改动；只给 `parse-digit.aion` 追加 `add 0` 时仅对应对象和前端 EXE 改变。
+- 构建 PATH 排除 `node/gcc/cc/clang/as`，两代各 17 个文件均与独立参考逐字节一致。六工具各验 20 份源码，5 个程序实跑及 6 个拒绝测试通过；`node verify-tools.cjs`、`node verify-ball-native.cjs` 回归通过（两窗口第 53 帧像素一致）。同一对种子交替串行 3 轮，含 Bash 启动、排除事后比对的中位时间：全量 28.735 秒，复用 19.600 秒；首次制备另计，单次 12.867 秒。
+- 下一步：实验由原生目标文件工具直接输出白名单内的组件符号，减少每个组件重复启动 `od/dd/nm` 等进程；保留旧路径对照、完整对象比对和非法符号拒绝。

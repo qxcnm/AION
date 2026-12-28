@@ -5,8 +5,9 @@ require_file() {
 }
 
 cleanup() {
-    local status=$?
+    local status=$? name
     rm -f -- "$out/step.raw"
+    for name in "${scratch[@]}"; do rm -f -- "$out/$name"; done
     if ((status != 0)); then
         for name in "${artifacts[@]}"; do rm -f -- "$out/$name"; done
         rmdir -- "$out"
@@ -18,9 +19,14 @@ begin_build() {
     shift
     [[ $tools == . || $tools =~ ^[a-zA-Z0-9_-]+$ ]] || die 'expected a local tool directory name'
     [[ -d $tools && ! -L $tools ]] || die 'invalid tool directory'
+    begin_stage "$tools/aion-pack.exe" "$tools/aion-object.exe" "$@"
+}
+
+begin_stage() {
     local file
-    for file in "$tools/aion-pack.exe" "$tools/aion-object.exe" "$@"; do require_file "$file"; done
+    for file in "$@"; do require_file "$file"; done
     artifacts=()
+    scratch=()
     out=$(mktemp -d aion-run-XXXXXX)
     trap cleanup EXIT
     TMP=$(cygpath -am "$out")
