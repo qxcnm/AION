@@ -50,7 +50,7 @@ function response(stdout, stderr, status, binary) {
   return reply;
 }
 
-function check(file, input, status = 0, stdin = 'pipe', binary = path.basename(file) === 'aion-compile.exe') {
+function check(file, input, status = 0, stdin = 'pipe', binary = /^aion-(compile|object)\.exe$/.test(path.basename(file))) {
   const child = spawnSync(file, [], { ...options, cwd: path.dirname(file), input,
     stdio: [stdin, 'pipe', 'pipe'], maxBuffer: 8192 });
   if (child.error) throw child.error;
@@ -146,6 +146,76 @@ function runPrograms(file) {
   console.log(`PASS ${examples.length} verified native executions, 511/512/513-byte boundaries with and without slots`);
 }
 
+function expectedObject(source) {
+  const code = compileStep(source);
+  const sym = 60 + Math.ceil(code.length / 4) * 4;
+  const object = Buffer.alloc(sym + 32);
+  object.writeUInt16LE(0x8664, 0);
+  object.writeUInt16LE(1, 2);
+  object.writeUInt32LE(sym, 8);
+  object.writeUInt32LE(1, 12);
+  object.write('.text', 20);
+  object.writeUInt32LE(code.length, 36);
+  object.writeUInt32LE(60, 40);
+  object.writeUInt32LE(0x60500020, 56);
+  code.copy(object, 60);
+  object.writeUInt32LE(4, sym + 4);
+  object.writeUInt16LE(1, sym + 12);
+  object.writeUInt16LE(0x20, sym + 14);
+  object[sym + 16] = 2;
+  object.writeUInt32LE(14, sym + 18);
+  object.write('aion_step', sym + 22);
+  return object;
+}
+
+function checkObjects(file) {
+  const cwd = path.dirname(file);
+  const obj = path.join(cwd, 'step.obj');
+  const exe = path.join(cwd, 'linked.exe');
+  const tools = { cwd, timeout: 30000, env: { ...process.env, TEMP: cwd, TMP: cwd, TMPDIR: cwd } };
+  const fixtures = ['parse-digit', 'parse-block', 'parse-cell', 'nested', 'select-sum'];
+  for (const name of fixtures) {
+    const source = fixture(name);
+    assert.deepEqual(check(file, packIR(source)), expectedObject(source));
+  }
+  const states = Array.from({ length: 256 }, (_, i) => [i, i % 3, 255 - i, i % 2, i % 66, i % 5, 0xffffffff, 0xffffffff - i]);
+  const cases = [
+    ['ball', [[360, 180, 5, 4], [585, 360, 5, 4], [720, 0, 5, 4, 6, 0, 0xffffffff]], [
+      [184, 365, 184, 5, 4, 0, 0, 0, 0], [356, 590, 356, 5, 0xfffffffc, 0, 12, 1, 0],
+      [4, 715, 4, 0xfffffffb, 4, 6, 12, 1, 0],
+    ]],
+    ['eligible', states, states.map(s => {
+      const ok = i => s[i] >= 1 && s[i] <= 64 && s[i + 1] === 0;
+      const mask = Number(ok(0)) + 2 * Number(ok(2)) + 4 * Number(ok(4));
+      return [mask, ...s.slice(0, 6), mask, s[7]];
+    })],
+  ];
+  for (const [name, inputs, expected] of cases) {
+    const source = fixture(name);
+    const bytes = check(file, packIR(source));
+    assert.deepEqual(bytes, expectedObject(source));
+    fs.writeFileSync(obj, bytes, { flag: 'wx' });
+    try {
+      assert.deepEqual(fs.readFileSync(obj), bytes);
+      const symbols = execFileSync('nm', ['-g', obj], tools).toString().trim();
+      assert.match(symbols, /^0+ T aion_step$/);
+      assert.doesNotMatch(execFileSync('objdump', ['-r', obj], tools).toString(), /RELOCATION RECORDS/);
+      execFileSync('gcc', ['-std=c11', '-m64', '-Os', '-Wall', '-Wextra', '-Werror', '-nostdlib', '-s',
+        '-Wl,--no-insert-timestamp', '-Wl,--entry=start', '-o', exe, path.join(__dirname, 'batch.c'), obj, '-lkernel32'], tools);
+      assert.ok(fs.readFileSync(exe).includes(compileStep(source)));
+      const input = Buffer.alloc(inputs.length * 32);
+      inputs.forEach((state, i) => state.forEach((n, j) => input.writeUInt32LE(n, 32 * i + 4 * j)));
+      const output = execFileSync(exe, [], { ...options, cwd, input, timeout: 2000, maxBuffer: 9216 });
+      assert.equal(output.length, expected.length * 36);
+      assert.deepEqual(Array.from({ length: output.length / 4 }, (_, i) => output.readUInt32LE(i * 4)), expected.flat());
+    } finally {
+      fs.rmSync(exe, { force: true });
+      fs.unlinkSync(obj);
+    }
+  }
+  console.log('PASS COFF: 20 fixtures, one defined symbol, no relocations, 259 linked Win64 calls');
+}
+
 function checkLengths(file, mode) {
   const ops = ['load 7', 'shr 24', 'mul 3', 'add 7', 'gt 0'];
   const widths = [3, 3, 6, 5, 11];
@@ -162,8 +232,9 @@ function checkLengths(file, mode) {
     }
     const source = lines.join('\r\n');
     const result = check(file, packIR(source));
-    if (mode === 'compile') {
-      checkImage(source, result);
+    if (mode === 'compile' || mode === 'object') {
+      if (mode === 'compile') checkImage(source, result);
+      else assert.deepEqual(result, expectedObject(source));
       continue;
     }
     const offsets = [0];
@@ -179,8 +250,7 @@ function checkLengths(file, mode) {
       { instruction: 2, target: count + 1, bytes: code.readInt32LE(9) },
     ] : []);
   }
-  console.log(mode === 'compile' ? 'PASS complete PE and permissions for 1..64 instructions'
-    : 'PASS 1..64 instructions, independent widths and seed displacements');
+  console.log(`PASS ${mode} for 1..64 instructions`);
 }
 
 function checkDisagreements(dir, mode) {
@@ -190,11 +260,13 @@ function checkDisagreements(dir, mode) {
   const faults = [
     ['width', /width disagreement/], ['scan', /block size disagreement/], ['fixup', /layout disagreement/],
   ];
-  if (mode === 'compile') {
+  const binary = mode === 'compile' || mode === 'object';
+  if (mode === 'object') flags.push('-DAION_OBJECT');
+  if (binary) {
     flags.push('-DAION_COMPILE');
     faults.push(['codec', /IR codec disagreement/], ['validate', /validator disagreement/, 'set 1']);
   }
-  if (mode === 'encode' || mode === 'compile') {
+  if (mode === 'encode' || binary) {
     components.push('imm', 'slot', 'flow');
     flags.push('-DAION_ENCODE');
     faults.push(
@@ -213,7 +285,7 @@ function checkDisagreements(dir, mode) {
     }
     try {
       link(dir, 'check-ir.c', 'fault.exe', assembly, flags);
-      assert.match(check(file, packIR(program), 1, 'pipe', mode === 'compile').error, reason);
+      assert.match(check(file, packIR(program), 1, 'pipe', binary).error, reason);
     } finally {
       fs.rmSync(file, { force: true });
     }
@@ -236,10 +308,13 @@ async function verify(mode) {
     const sources = [...files.map(fixture), 'set 0', 'set 4294967295\n' + 'add 4294967295\n'.repeat(63),
       'set 0\nskipnz 62\n' + 'gt 0\n'.repeat(62), dense.join('\n')];
     const expected = [];
-    if (mode === 'compile') {
-      for (const source of sources) expected.push(compile(source));
+    const binary = mode === 'compile' || mode === 'object';
+    if (binary) {
+      const reference = mode === 'compile' ? compile : expectedObject;
+      for (const source of sources) expected.push(reference(source));
       checkLengths(file, mode);
-      runPrograms(file);
+      if (mode === 'compile') runPrograms(file);
+      else checkObjects(file);
       checkDisagreements(dir, mode);
     } else if (mode !== 'check') {
       for (let i = 0; i < sources.length; i += 3) {
@@ -296,8 +371,8 @@ async function verify(mode) {
       assert.match(reply.error, op === 9 ? /shift/ : op < 9 ? /slot/ : /forward skip/);
     }
     assert.match(check(file, undefined, 1, 'ignore').error, /stdin/);
-    await pipe(file, bytes, ball, mode === 'compile');
-    await pipe(file, null, null, mode === 'compile');
+    await pipe(file, bytes, ball, binary);
+    await pipe(file, null, null, binary);
     console.log('PASS disk, fragmented pipe, timeout, 32 invalid frames and no partial success');
   } finally {
     for (const item of [file, sample]) fs.rmSync(item, { force: true });
@@ -306,7 +381,7 @@ async function verify(mode) {
 }
 
 async function main() {
-  for (const mode of ['check', 'layout', 'encode', 'compile']) await verify(mode);
+  for (const mode of ['check', 'layout', 'encode', 'compile', 'object']) await verify(mode);
 }
 
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

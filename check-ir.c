@@ -318,7 +318,9 @@ static void encode(uint32_t count) {
     }
 }
 
-#ifdef AION_COMPILE
+#ifdef AION_OBJECT
+#include "step-coff.h"
+#elif defined(AION_COMPILE)
 #include "integer-pe.h"
 
 static void emit_program(uint32_t count) {
