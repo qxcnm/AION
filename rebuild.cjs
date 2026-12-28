@@ -1,14 +1,13 @@
 'use strict';
 
 const { buildBatch, rebuildBatch } = require('./seed.cjs');
-const { candidates, placedCandidates, kernel, kernels, layoutKernels } = require('./audit.cjs');
+const { candidates, placedCandidates, checkedCandidates, kernel, kernels, layoutKernels } = require('./audit.cjs');
 const { MAX_PROGRAMS } = require('./layout.cjs');
 const { pack, withVerified } = require('./batch.cjs');
 
-function chain(source, text, useLayout) {
+function chain(source, text, names, compileGroup) {
   pack(text);
   const target = buildBatch(source);
-  const names = useLayout ? [...kernels, ...layoutKernels] : kernels;
   const sources = names.map(kernel);
   const first = sources.map(s => buildBatch(s).image);
   const stages = [];
@@ -22,7 +21,7 @@ function chain(source, text, useLayout) {
       return rows;
     }
 
-    // Keep only this generation's verified files alive while both groups are processed.
+    // Reuse verified files across groups, never across generations.
     function withGeneration(i) {
       if (i < names.length) {
         return withVerified(sources[i], images[i], run => {
@@ -33,7 +32,8 @@ function chain(source, text, useLayout) {
       const rebuilt = [];
       for (let start = 0; start < programs.length; start += MAX_PROGRAMS) {
         const group = programs.slice(start, start + MAX_PROGRAMS);
-        const outputs = useLayout ? placedCandidates(group, runRows).outputs : candidates(group, runRows);
+        const outputs = compileGroup(group, runRows);
+        if (outputs.length !== group.length) throw new Error('incomplete rebuild group');
         for (const [index, { code }] of outputs.entries()) rebuilt.push(rebuildBatch(group[index], code));
       }
       return rebuilt;
@@ -58,11 +58,18 @@ function chain(source, text, useLayout) {
 }
 
 function rebuild(source, text) {
-  return chain(source, text, false);
+  return chain(source, text, kernels, candidates);
 }
 
 function rebuildLayout(source, text) {
-  return { ...chain(source, text, true), components: [...kernels, ...layoutKernels] };
+  const components = [...kernels, ...layoutKernels];
+  const compile = (group, run) => placedCandidates(group, run).outputs;
+  return { ...chain(source, text, components, compile), components };
 }
 
-module.exports = { rebuild, rebuildLayout };
+function rebuildChecked(source, text) {
+  const components = [...kernels, ...layoutKernels, 'validate'];
+  return { ...chain(source, text, components, checkedCandidates), components };
+}
+
+module.exports = { rebuild, rebuildLayout, rebuildChecked };

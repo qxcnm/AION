@@ -45,15 +45,23 @@ function inputsFor(records, program) {
   });
 }
 
-function validateGroups(groups) {
+function validatorSource() {
+  const file = path.join(__dirname, 'validate-record.aion');
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error('invalid record validator');
+  return fs.readFileSync(file, 'latin1');
+}
+
+function seedValidator(input) {
+  return batch(validatorSource(), input).rows;
+}
+
+function validateGroups(groups, runValidator) {
   if (!Array.isArray(groups) || !groups.length || groups.length > MAX_PROGRAMS) {
     throw new SyntaxError('expected 1..3 record programs');
   }
   const inputs = groups.flatMap((records, i) => inputsFor(records, i + 1));
-  const file = path.join(__dirname, 'validate-record.aion');
-  const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error('invalid record validator');
-  const { rows } = batch(fs.readFileSync(file, 'latin1'), JSON.stringify(inputs));
+  const rows = runValidator(JSON.stringify(inputs));
   if (rows.length !== inputs.length) throw new Error('record validator: wrong row count');
   const programs = groups.map(() => ({ program: [], targets: [], ids: [] }));
   let firstError;
@@ -84,7 +92,7 @@ function validateGroups(groups) {
 }
 
 function validateRecords(text) {
-  const [{ program, targets }] = validateGroups([readJSON(text, MAX_RECORD_BYTES)]);
+  const [{ program, targets }] = validateGroups([readJSON(text, MAX_RECORD_BYTES)], seedValidator);
   const expanded = program.map(({ op, value }) => `${op} ${value}`);
   const branches = [];
   for (const [i, target] of targets.entries()) {
@@ -94,7 +102,9 @@ function validateRecords(text) {
 }
 
 function recordPrograms(text) {
-  return validateGroups(readJSON(text, MAX_GROUP_BYTES));
+  return validateGroups(readJSON(text, MAX_GROUP_BYTES), seedValidator);
 }
 
-module.exports = { forms, toRecords, validateRecords, recordPrograms, MAX_RECORD_BYTES, MAX_GROUP_BYTES };
+module.exports = {
+  forms, toRecords, validateRecords, recordPrograms, validateGroups, validatorSource, MAX_RECORD_BYTES, MAX_GROUP_BYTES,
+};

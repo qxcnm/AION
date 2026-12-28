@@ -6,12 +6,13 @@ const { parse, MAX_BYTES } = require('./parse.cjs');
 const { compileStep } = require('./seed.cjs');
 const { batch } = require('./batch.cjs');
 const { measureMany, MAX_PROGRAMS } = require('./layout.cjs');
-const { forms, recordPrograms } = require('./records.cjs');
+const { forms, recordPrograms, toRecords, validateGroups, validatorSource } = require('./records.cjs');
 
 const kernels = Object.freeze(['imm', 'slot', 'flow']);
 const layoutKernels = Object.freeze(['width', 'scan', 'fixup']);
 
 function kernel(name) {
+  if (name === 'validate') return validatorSource();
   const layout = layoutKernels.includes(name);
   if (!layout && !kernels.includes(name)) throw new Error('unknown encoder');
   const file = path.join(__dirname, `${layout ? 'layout' : 'encode'}-${name}.aion`);
@@ -32,19 +33,23 @@ function withReturn({ program, targets, ids }) {
   };
 }
 
-function prepare(sources) {
+function parseSources(sources) {
   if (!Array.isArray(sources) || !sources.length || sources.length > MAX_PROGRAMS) {
     throw new SyntaxError('expected 1..3 programs');
   }
   return sources.map((source, index) => {
-    let program;
     try {
       if (typeof source !== 'string') throw new SyntaxError('expected AION source string');
-      program = parse(source);
+      return parse(source);
     } catch (error) {
       error.program = index + 1;
       throw error;
     }
+  });
+}
+
+function prepare(sources) {
+  return parseSources(sources).map(program => {
     const targets = program.map(({ op, value }, i) =>
       op === 'skipz' || op === 'skipnz' ? i + 1 + value : null);
     return withReturn({ program, targets, ids: program.map(({ op }) => forms[op][1]) });
@@ -123,6 +128,12 @@ function placedCandidates(sources, runRows) {
   return placeAndEncode(prepare(sources), runRows);
 }
 
+function checkedCandidates(sources, runRows) {
+  const records = parseSources(sources).map(toRecords);
+  const programs = validateGroups(records, input => runRows('validate', input));
+  return placeAndEncode(programs.map(withReturn), runRows).outputs;
+}
+
 function recordLayouts(text) {
   const programs = recordPrograms(text);
   const sources = programs.map(({ program }) => program.map(({ op, value }) => `${op} ${value}`).join('\n'));
@@ -151,4 +162,7 @@ function layout(source) {
   return layouts([source])[0];
 }
 
-module.exports = { audit, layout, layouts, recordLayouts, candidate, candidates, placedCandidates, kernel, kernels, layoutKernels };
+module.exports = {
+  audit, layout, layouts, recordLayouts, candidate, candidates, placedCandidates, checkedCandidates,
+  kernel, kernels, layoutKernels,
+};

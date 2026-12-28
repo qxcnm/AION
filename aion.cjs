@@ -72,15 +72,16 @@ async function main() {
     console.log(JSON.stringify(inspect(await readSource())));
     return;
   }
-  if (['batch', 'rebuild', 'rebuild-layout'].includes(action) && args.length === 1) {
-    const runRows = action === 'batch' ? require('./batch.cjs').batch
-      : action === 'rebuild' ? require('./rebuild.cjs').rebuild : require('./rebuild.cjs').rebuildLayout;
+  const rebuilders = { rebuild: 'rebuild', 'rebuild-layout': 'rebuildLayout', 'rebuild-checked': 'rebuildChecked' };
+  if (args.length === 1 && (action === 'batch' || Object.hasOwn(rebuilders, action))) {
+    const runRows = action === 'batch' ? require('./batch.cjs').batch : require('./rebuild.cjs')[rebuilders[action]];
     console.log(JSON.stringify(runRows(await readSource(), args[0])));
     return;
   }
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
     throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | ' +
-      'rebuild JSON_ROWS | rebuild-layout JSON_ROWS < source.aion; node aion.cjs layouts | records | record-layouts < input.json');
+      'rebuild JSON_ROWS | rebuild-layout JSON_ROWS | rebuild-checked JSON_ROWS < source.aion; ' +
+      'node aion.cjs layouts | records | record-layouts < input.json');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {

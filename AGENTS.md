@@ -97,8 +97,14 @@
 - `validate-record.aion` 展开 63 条。槽 0..3 为编号、操作数、从零起的位置、程序长度。返回值及槽 5 为 0 才有效；仅有效记录采用槽 4 的零基分支目标（非分支为 0），非法记录可能留下试算值。宿主用解析器的规则核对每行的判定与目标，整批通过才输出；CLI 编号从 1 起。
 - 独立判定 9094 组（含 8320 组分支位置与跳距组合）；故障注入、三代重建校验器、14 个程序往返均通过。展开 ASCII 共 3430 字节，紧凑 JSON 数对 3090 字节，未测模型用量。
 
-## 当前：AION v12 / 数字记录直接驱动布局
+## AION v12 / 数字记录直接驱动布局（`f3a6036`）
 
-- `node aion.cjs record-layouts <<< '[[[1,0],[11,1],[7,2]],[[1,0],[12,2],[10,5],[9,6]]]'` 分别跳过 3、14 字节。标准输入限 4096 字节，1..3 个程序，各 1..64 条。每程序从零计位置，槽 7 携带程序号。合批校验回传的身份、判定及目标，全部通过才将槽 4 交给布局和编码。仅运行固定组件，候选字节作数据；还原的文本仅供种子独立比对。`layouts` 和 `rebuild-layout` 保留既有路径。
-- `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs` 通过。满载 192 条、跨程序相同记录错位、合法范围内的错误目标和各位置越界拒绝均实测。小球、筛选器和校验器的数字与文本布局报告一致。v0 五个及 v2 窗口 EXE 与历史一致。
-- 下一步：在保留六组件基线的条件下，将记录校验器作为第七个受校验组件接入三代重建；逐代验证实际调用、异常拦截及输出。
+- `node aion.cjs record-layouts <<< '[[[1,0],[11,1],[7,2]],[[1,0],[12,2],[10,5],[9,6]]]'` 分别跳过 3、14 字节。标准输入限 4096 字节，1..3 个程序，各 1..64 条。每程序从零计位置，槽 7 携带程序号。合批校验回传的身份、判定及目标，全部通过才将槽 4 交给布局和编码。仅运行固定组件，候选字节作数据；还原的文本仅供种子独立比对。
+- 满载 192 条、跨程序相同记录错位、合法范围内的错误目标和各位置越界拒绝均实测。小球、筛选器和校验器的数字与文本布局报告一致。
+
+## 当前：AION v13 / 七组件受校验重建
+
+- `node aion.cjs rebuild-checked '[[360,180,5,4],[585,360,5,4],[720,0,5,4,6,0,4294967295]]' < ball.aion`。保留 v7、v10 对照。七组件按 3+3+1 分组，当前代的 `validate-record.aion` 校验下一代编码器、布局器及校验器自身，目标索引由槽 4 提供。Node.js 仍承担种子、文本解析和展开、调度、拼接、PE 及独立复核。
+- 实测对应组件跨代 EXE 逐字节相同。小球 21 个组件文件、56 次组件启动及 1 次目标启动，核对 630 条校验输入，结果 184、356、4。六处注入故障均在下一次启动前被拦截。与六组件路径交替 3 轮，CLI 中位 3041→4572 ms，故保留基线。校验器自身作为目标在受限 PATH 下通过。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs` 通过。v0 五个及 v2 窗口 EXE 与历史一致。
+- 下一步：实验将已展开记录存为定宽数据供各代复用，先验往返、截断拒绝、版本和长度边界，测量实际体积。继续保留源码独立比对与执行前检查。
