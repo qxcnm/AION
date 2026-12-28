@@ -171,9 +171,14 @@
 - `node build-check.cjs --object` 构建 `aion-object.exe`。有原生工具后在其目录运行 `set -o pipefail; ./aion-pack.exe < ball.aion | ./aion-object.exe > ball.obj`。`step-coff.h` 只封装通过逐条核验的函数，单 `.text` 只读执行节，零重定位、零未定义符号。固定 Win64 接口 `uint32_t aion_step(uint32_t state[8])`，调用者提供 8 个可写 u32 槽。构建工具和链接 C 仍用 MinGW-w64，工具自身初始构建还用 Node.js。
 - 实测工具 8704 字节，两次构建一致。`ball.obj` 364 字节，函数体 272 字节。与 `batch.c` 链接后，按 v4 管道协议独立检查小球 3 组、筛选器 256 组返回值和全部状态。`nm`、`objdump` 复核符号与重定位。`verify-check.cjs` 新增 20 份样本、1..64 条全长度、32 个非法输入和 10 个错误组件的目标文件检查。
 
-## 当前：AION v26 / 通过原生工具链重建窗口
+## AION v26 / 通过原生工具链重建窗口（`33d2c39`）
 
 - Git Bash：`bash build-ball.sh 工具目录名`，参数为脚本所在目录下含可信 `aion-pack.exe` 和 `aion-object.exe` 的子目录名；两工具与脚本同目录时用 `bash build-ball.sh .`。脚本在新 `aion-run-*` 生成 `start.obj`、`ball.obj` 和 `AION.exe`。现有两工具可在无 Node.js 的 PATH 下编译 AION 源码，依赖 Git Bash、MinGW-w64 GCC 和 nm 等工具完成构建；窗口层仍为 C，初始工具生成及独立验收用 Node.js。
 - `objcopy --redefine-sym` 把初始化代码节由 36 字节补齐到 48 字节，改为核对 COFF 头和固定符号后只替换末尾等长名 `aion_init` / `aion_tick`，链接前用 cmp 和 nm 复核。两个函数保持 36 和 272 字节。窗口 EXE 仍为 8192 字节；单独链接时第二个函数因对齐偏移 12 字节，完整文件与 v2 不同。
 - 全量为 v23 的 17 组命令再加 `node verify-ball-native.cjs`，18 组通过。原路径与新路径各对照 4096 帧、82 次碰撞和窗口操作，暂停单步到第 53 帧的 816×568 客户区 BMP 逐字节一致。验证非法源码中止及清理、两份完整 COFF、两个独立目录构建结果一致。v0 五个与原 v2 窗口均复现。
-- 下一步：为原生编译组件提供固定白名单符号的目标文件输出，覆盖 COFF 短名和长名；以原前端与目标文件工具重建工具自身，逐步缩小 Node.js 构建依赖。
+
+## 当前：AION v27 / 原生工具对重建
+
+- Git Bash 在根目录运行 `bash build-tools.sh 工具目录名`，本地可信目录提供 `aion-pack.exe` 与 `aion-object.exe`，脚本打印新目录。`native-build.sh` 供它和 `build-ball.sh` 共用，限定源码和 COFF 符号映射，保留原代码节；8 字节 `aion_imm` 内联，长名放入字符串表，链接前核对头、符号和代码区。后续构建需 Git Bash、MinGW-w64 GCC、nm 等，首次种子和独立验收仍用 Node.js。
+- `node verify-tools.cjs` 在无 Node.js 的构建 PATH 中运行两次重建。第二代启动前，核对按种子独立构造并经相同 GCC 链接的参考产物。第二代和第三代的 11 个 COFF 对象和 2 个 EXE 均与参考逐字节一致，两个 EXE 各 9216 字节。非法源码拒绝、清理、短名损坏检测通过。第三代工具处理 11 个组件和两个小球函数，实测重建的窗口及两份目标文件与 v26 一致，4096 帧、82 次碰撞和实际交互通过。v26 的 18 组加本轮验收共 19 组通过。
+- 这是带 C 宿主层的原生重建；C 的解析调度、平台接口、复核和文件封装仍由 MinGW-w64 编译链接。下一步：用相同原生工具对一次生成全部独立工具（含检查、布局、编码和 EXE 编译），核对完整产物与实际行为。

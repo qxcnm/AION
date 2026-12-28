@@ -9,7 +9,7 @@ const { build: buildBaseline } = require('./ball.cjs');
 const { expectedObject } = require('./verify-check.cjs');
 const { verifyWindow } = require('./verify-ball.cjs');
 
-const files = ['build-ball.sh', 'window.c', 'start.aion', 'ball.aion', 'verify-ball.c'];
+const files = ['build-ball.sh', 'native-build.sh', 'window.c', 'start.aion', 'ball.aion', 'verify-ball.c'];
 const outputs = ['start.obj', 'ball.obj', 'AION.exe', 'frame.bmp', 'probe.exe'];
 const shell = `set -euo pipefail
 compiler=$(command -v gcc)
@@ -57,8 +57,7 @@ async function verify() {
     assert.match(built.stdout.trim(), /^aion-run-[a-zA-Z0-9]{6}$/);
     native = path.join(dir, built.stdout.trim());
     for (const [file, symbol] of [['start', 'aion_init'], ['ball', 'aion_tick']]) {
-      const expected = expectedObject(fs.readFileSync(path.join(dir, file + '.aion'), 'latin1'));
-      expected.write(symbol, expected.length - 10, 'ascii');
+      const expected = expectedObject(fs.readFileSync(path.join(dir, file + '.aion'), 'latin1'), symbol);
       const actual = fs.readFileSync(path.join(native, file + '.obj'));
       assert.deepEqual(actual, expected);
     }

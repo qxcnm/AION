@@ -146,10 +146,11 @@ function runPrograms(file) {
   console.log(`PASS ${examples.length} verified native executions, 511/512/513-byte boundaries with and without slots`);
 }
 
-function expectedObject(source) {
+function expectedObject(source, symbol = 'aion_step') {
   const code = compileStep(source);
   const sym = 60 + Math.ceil(code.length / 4) * 4;
-  const object = Buffer.alloc(sym + 32);
+  const strings = symbol.length <= 8 ? 4 : 5 + symbol.length;
+  const object = Buffer.alloc(sym + 18 + strings);
   object.writeUInt16LE(0x8664, 0);
   object.writeUInt16LE(1, 2);
   object.writeUInt32LE(sym, 8);
@@ -159,12 +160,15 @@ function expectedObject(source) {
   object.writeUInt32LE(60, 40);
   object.writeUInt32LE(0x60500020, 56);
   code.copy(object, 60);
-  object.writeUInt32LE(4, sym + 4);
+  if (strings === 4) object.write(symbol, sym, 'ascii');
+  else {
+    object.writeUInt32LE(4, sym + 4);
+    object.write(symbol, sym + 22, 'ascii');
+  }
   object.writeUInt16LE(1, sym + 12);
   object.writeUInt16LE(0x20, sym + 14);
   object[sym + 16] = 2;
-  object.writeUInt32LE(14, sym + 18);
-  object.write('aion_step', sym + 22);
+  object.writeUInt32LE(strings, sym + 18);
   return object;
 }
 
