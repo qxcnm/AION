@@ -171,26 +171,3 @@ static uint32_t parse_source(DWORD size) {
     if (depth) fail(2, "missing end", record_location(open[depth - 1]));
     return count;
 }
-
-static void pack_records(uint32_t count) {
-    input[0] = 'A'; input[1] = 'I'; input[2] = 'O'; input[3] = 'N';
-    input[4] = 1;
-    input[5] = (BYTE)count;
-    for (uint32_t i = 0; i < count; ++i) {
-        uint32_t s[8] = {records[i].id, records[i].value, 0, 0, 0, 2, i, 0};
-        uint32_t n = aion_codec(s);
-        if (n != WIDTH || s[5] != 2 || s[6] != i || s[7] != n || s[0] != records[i].id) {
-            fail(1, "IR codec disagreement", record_location(i));
-        }
-        BYTE *p = input + HEADER + WIDTH * i;
-        for (uint32_t j = 0; j < WIDTH; ++j) {
-            if (s[j] > 255) fail(1, "invalid codec byte", record_location(i));
-            p[j] = (BYTE)s[j];
-        }
-        if (little32(p + 1) != records[i].value) fail(1, "operand disagreement", record_location(i));
-    }
-    DWORD end = HEADER + WIDTH * count;
-    uint32_t crc = frame_crc(input, end);
-    for (unsigned j = 0; j < CRC; ++j) input[end + j] = (BYTE)(crc >> (8 * j));
-    emit_binary(input, end + CRC);
-}

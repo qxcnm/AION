@@ -35,13 +35,17 @@ PINS
 
 trap 'fail "runner failed"' ERR
 effects=0
-if [[ ${1:-} == --effects ]]; then effects=1; shift
+if [[ ${1:-} == --pruned-ir ]]; then
+    effects=3; shift
+    exec 3>&1 1>&2
+    [[ ! -t 3 ]] || fail 'redirect binary IR to a file or pipe' 2
+elif [[ ${1:-} == --effects ]]; then effects=1; shift
 elif [[ ${1:-} == --constants ]]; then effects=2; shift
 elif [[ ${1:-} == --many ]]; then many=1; shift
 fi
 pair=0
 if [[ ${1:-} == --pair ]]; then pair=1; shift; fi
-(( $# == 1 + pair )) || fail 'usage: bash run.sh [--many | --effects | --constants] (source.aion | --pair first.aion second.aion)' 2
+(( $# == 1 + pair )) || fail 'usage: bash run.sh [--many | --effects | --constants | --pruned-ir] (source.aion | --pair first.aion second.aion)' 2
 sources=()
 for file in "$@"; do
     if ((pair)); then context="\"program\":$((${#sources[@]} + 1)),"; fi
@@ -74,7 +78,10 @@ if ((pair)); then
 fi
 if ((effects)); then
     stage=effects
-    if ((effects == 2)); then
+    if ((effects == 3)); then
+        { printf 'P\n'; dd if="$frame" status=none; } | timeout 7s ./aion-effects.exe >&3 2> error.json || reject "$?"
+        exit 0
+    elif ((effects == 2)); then
         report=$({ printf 'C\n'; dd if="$frame" status=none; } | timeout 7s ./aion-effects.exe) || fail 'constant analysis failed'
     else
         report=$(timeout 7s ./aion-effects.exe < "$frame") || fail 'slot analysis failed'

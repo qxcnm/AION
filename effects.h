@@ -101,8 +101,50 @@ static struct effects analyze(uint32_t count) {
     return result;
 }
 
+extern uint32_t aion_block(uint32_t state[8]);
+static BYTE compact[1 + 2 * MAX_BYTES];
+static DWORD compact_size, original_size;
+
+static void compact_program(const struct effects *analysis) {
+    uint32_t suffix[LIMIT + 1];
+    uint32_t count = analysis->count;
+    suffix[count] = 0;
+    // A branch with no retained instruction before its target is itself a no-op.
+    for (uint32_t i = count; i-- > 0;) {
+        original_size += lengths[records[i].id];
+        suffix[i] = suffix[i + 1];
+        if (analysis->unreachable & (UINT64_C(1) << i)) continue;
+        uint32_t target = records[i].target;
+        if (target && suffix[i + 1] == suffix[target]) continue;
+        ++suffix[i];
+    }
+    if (original_size + lengths[13] > 699) fail(2, "original step exceeds 699 bytes", 0);
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (suffix[i] == suffix[i + 1]) continue;
+        uint32_t id = records[i].id, value = records[i].value;
+        if (records[i].target) {
+            uint32_t end = suffix[0] - suffix[records[i].target];
+            uint32_t s[8] = {out, end, id == 11};
+            value = aion_block(s);
+            if (s[0] != out || s[1] != end || s[2] != (id == 11) || s[3] != id || s[4] != value ||
+                end <= out + 1 || value != end - out - 1) fail(1, "branch remap disagreement", i + 1);
+        }
+        records[out].id = id;
+        records[out++].value = value;
+    }
+    if (!out || out != suffix[0] || out > count) fail(1, "invalid retained length", 0);
+    validate(out);
+    if (compact_size + HEADER + out * WIDTH + CRC > sizeof compact) fail(1, "invalid compact size", 0);
+    compact_size += pack_records(compact + compact_size, out);
+}
+
 static void first_component(uint32_t count) {
     first = analyze(count);
+    if (prune) {
+        compact[compact_size++] = 2;
+        compact_program(&first);
+    }
 }
 
 static void slots(const char *key, uint32_t mask) {
@@ -147,6 +189,10 @@ static void describe(struct effects e) {
 
 static void emit_effects(uint32_t count) {
     struct effects last = analyze(count);
+    if (prune) {
+        compact_program(&last);
+        emit_binary(compact, compact_size);
+    }
     text("{\"ok\":true,\"paths\":\"");
     text(constants ? "constants" : "structural");
     text("\",\"programs\":[");

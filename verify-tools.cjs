@@ -49,6 +49,7 @@ function reference() {
         if (mode === 'input') return name === 'parse-digit';
         if (mode === 'output') return name === 'ir-codec';
         if (name.startsWith('effect-')) return mode === 'effects';
+        if (name === 'parse-block' && mode === 'effects') return true;
         if (name === 'layout-coff') return mode === 'object';
         if (name === 'layout-image') return mode === 'compile';
         if (name === 'layout-batch') return mode === 'batch';
@@ -104,13 +105,22 @@ exec bash build-tools.sh "$1"`;
 function checkSuite(dir) {
   const { expectedEffects } = require('./verify-effects.cjs');
   const { checkCoverage } = require('./verify-constants.cjs');
+  const { compactReference, frame } = require('./verify-prune.cjs');
   const constants = frame => run('effects', Buffer.concat([Buffer.from('C\n'), frame]));
+  function checkPruned(sources, original, report) {
+    const candidate = compactReference(sources, report);
+    const compact = run('effects', Buffer.concat([Buffer.from('P\n'), original]));
+    assert.deepEqual(compact, frame(candidate));
+    const expected = candidate.length === 1 ? buildBatch(candidate[0]) : buildPair(...candidate);
+    assert.deepEqual(run('batch', compact), expected.image);
+  }
   const options = { cwd: dir, windowsHide: true, timeout: 8000, killSignal: 'SIGKILL', maxBuffer: 8192,
     env: { SystemRoot: process.env.SystemRoot, PATH: path.join(process.env.SystemRoot, 'System32') } };
   function run(mode, input, status = 0) {
     const p = spawnSync(path.join(dir, `aion-${mode}.exe`), [], { ...options, input });
     if (p.error) throw p.error;
-    const binary = ['pack', 'compile', 'object', 'batch'].includes(mode);
+    const binary = ['pack', 'compile', 'object', 'batch'].includes(mode) ||
+      (mode === 'effects' && input.toString('latin1', 0, 2) === 'P\n');
     assert.equal(p.status, status, `${mode}: ${p.stderr}`);
     assert.equal((binary && status ? p.stdout : p.stderr).length, 0);
     if (binary && !status) return p.stdout;
@@ -131,7 +141,9 @@ function checkSuite(dir) {
       assert.deepEqual(ir, packIR(source));
       assert.deepEqual(run('check', ir), unpackIR(ir));
       assert.deepEqual(run('effects', ir), expectedEffects(source));
-      checkCoverage([source], constants(ir));
+      const report = constants(ir);
+      checkCoverage([source], report);
+      checkPruned([source], ir, report);
       const { matched, ...layout } = reports[index];
       assert.equal(matched, true);
       assert.deepEqual(run('layout', ir), layout);
@@ -161,7 +173,8 @@ function checkSuite(dir) {
   const refined = constants(frames);
   checkCoverage(pair, refined);
   assert.deepEqual(refined.pair.mayDiscard, [7]);
-  console.log(`PASS ${examples.length + 1} constant reports x 256 concrete traces`);
+  checkPruned(pair, frames, refined);
+  console.log(`PASS ${examples.length + 1} constant reports x 256 concrete traces, pruned IR and PE bytes`);
   assert.deepEqual(run('batch', frames), buildPair(...pair).image);
   console.log('PASS native steer + reflect pair matches independently encoded PE');
   runPrograms(path.join(dir, 'aion-compile.exe'), pack);

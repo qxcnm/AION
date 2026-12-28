@@ -28,7 +28,7 @@ build_tool() {
         input) files=(parse-digit); defs=(-DAION_INPUT) ;;
         output) files=(ir-codec); defs=(-DAION_OUTPUT) ;;
         check) ;;
-        effects) files+=(effect-slot effect-edge); defs=(-DAION_EFFECTS) ;;
+        effects) files+=(parse-block effect-slot effect-edge); defs=(-DAION_EFFECTS) ;;
         layout) files+=("${layout[@]}"); defs=(-DAION_LAYOUT) ;;
         encode|compile|batch|object)
             files+=("${layout[@]}" "${encoders[@]}")

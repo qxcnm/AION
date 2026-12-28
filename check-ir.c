@@ -23,7 +23,7 @@ enum { NAME_BYTES = sizeof "aion_validate" };
 static BYTE input[NAME_BYTES + MAX_BYTES + 1];
 #elif defined(AION_BATCH) || defined(AION_EFFECTS)
 #ifdef AION_EFFECTS
-static BOOL constants;
+static BOOL constants, prune;
 static BYTE input[2 * MAX_BYTES + 4];
 #else
 static BYTE input[2 * MAX_BYTES + 2];
@@ -70,6 +70,8 @@ static void finish(UINT status) {
     HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
 #elif defined(AION_OUTPUT)
     HANDLE out = GetStdHandle(status ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
+#elif defined(AION_EFFECTS)
+    HANDLE out = GetStdHandle(prune ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
 #else
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
 #endif
@@ -120,7 +122,7 @@ static void fail(UINT status, const char *reason, uint32_t row) {
     finish(status);
 }
 
-#if defined(AION_PACK) || defined(AION_COMPILE) || defined(AION_INPUT)
+#if defined(AION_PACK) || defined(AION_COMPILE) || defined(AION_INPUT) || defined(AION_EFFECTS)
 static void emit_binary(const BYTE *bytes, DWORD size) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD type = GetFileType(out);
@@ -236,6 +238,35 @@ static void validate(uint32_t count) {
     }
 }
 
+#if defined(AION_PACK) || defined(AION_EFFECTS)
+static DWORD pack_records(BYTE *frame, uint32_t count) {
+    frame[0] = 'A'; frame[1] = 'I'; frame[2] = 'O'; frame[3] = 'N';
+    frame[4] = 1;
+    frame[5] = (BYTE)count;
+    for (uint32_t i = 0; i < count; ++i) {
+        uint32_t s[8] = {records[i].id, records[i].value, 0, 0, 0, 2, i, 0};
+        uint32_t n = aion_codec(s);
+        if (n != WIDTH || s[5] != 2 || s[6] != i || s[7] != n || s[0] != records[i].id) {
+            fail(1, "IR codec disagreement", RECORD_LINE(i));
+        }
+        BYTE *p = frame + HEADER + WIDTH * i;
+        for (uint32_t j = 0; j < WIDTH; ++j) {
+            if (s[j] > 255) fail(1, "invalid codec byte", RECORD_LINE(i));
+            p[j] = (BYTE)s[j];
+        }
+        if (little32(p + 1) != records[i].value) fail(1, "operand disagreement", RECORD_LINE(i));
+    }
+    DWORD end = HEADER + WIDTH * count;
+    uint32_t crc = frame_crc(frame, end);
+    for (unsigned j = 0; j < CRC; ++j) frame[end + j] = (BYTE)(crc >> (8 * j));
+    return end + CRC;
+}
+#endif
+
+#if defined(AION_LAYOUT) || defined(AION_EFFECTS)
+static const BYTE lengths[] = {0, 5, 5, 5, 5, 6, 3, 3, 3, 3, 11, 8, 8, 1};
+#endif
+
 #ifdef AION_LAYOUT
 extern uint32_t aion_width(uint32_t state[8]);
 extern uint32_t aion_scan(uint32_t state[8]);
@@ -244,7 +275,6 @@ extern uint32_t aion_fixup(uint32_t state[8]);
 static uint32_t offsets[LIMIT + 2], widths[LIMIT + 1], deltas[LIMIT + 1];
 
 static void layout(uint32_t count) {
-    static const BYTE lengths[] = {0, 5, 5, 5, 5, 6, 3, 3, 3, 3, 11, 8, 8, 1};
     uint32_t expected[LIMIT + 2];
     expected[0] = 0;
     for (uint32_t i = 0; i <= count; ++i) {
@@ -420,7 +450,8 @@ void start(void) {
     size = object_request(size);
 #elif defined(AION_BATCH) || defined(AION_EFFECTS)
 #ifdef AION_EFFECTS
-    constants = size >= 2 && input[0] == 'C' && input[1] == '\n';
+    prune = size >= 2 && input[0] == 'P' && input[1] == '\n';
+    constants = prune || (size >= 2 && input[0] == 'C' && input[1] == '\n');
     if (constants) offset = 2;
 #endif
     offset += batch_offset(input + offset, size - offset);
@@ -430,7 +461,7 @@ void start(void) {
 #endif
     validate(count);
 #ifdef AION_PACK
-    pack_records(count);
+    emit_binary(input, pack_records(input, count));
 #elif defined(AION_EFFECTS)
     emit_effects(count);
 #elif defined(AION_COMPILE)

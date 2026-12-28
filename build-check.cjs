@@ -18,7 +18,7 @@ function build(mode = 'check') {
     groups[0] = [mode === 'input' ? 'digit' : 'codec'];
     options.push(`-DAION_${mode.toUpperCase()}`);
   } else if (mode === 'effects') {
-    groups.push(['effect', 'edge']);
+    groups.push(['block', 'effect', 'edge']);
     options.push('-DAION_EFFECTS');
   } else if (mode === 'pack') {
     groups.push(['digit', 'block', 'cell']);
