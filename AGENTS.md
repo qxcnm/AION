@@ -148,10 +148,15 @@
 - IR 到 EXE 仅需 Windows x64。编译器 9216 字节，两次构建一致；8 个 AION 组件生成、核对函数，`integer-pe.h` 负责单节 PE32+ 封装。产物单次整数计算，必要时初始化 8 个零槽，返回累加器作为退出码，单个 RX 节、无 DLL 导入。编译器自身的构建仍用 Node.js 和 MinGW-w64。
 - 无 Node.js/GCC 的 PATH 中核对 1..64 条指令的完整文件与权限，16 个受限样本逐字节对照种子后实际执行，含有槽/无槽的 511、512、513 字节边界。基线与分支 EXE 各 1024 字节，分别返回 32、28。32 个非法输入、10 个错误组件均在输出 PE 前拒绝。
 
-## 当前：AION v22 / 独立扁平文本前端
+## AION v22 / 独立扁平文本前端（`966826a`）
 
-- `node build-check.cjs --pack` 构建 `aion-pack.exe`。与 v21 编译器同目录时用 Git Bash `set -o pipefail; ./aion-pack.exe < baseline.aion | ./aion-compile.exe > result.exe`。前端读 1..64 行、至多 1024 字节，限 12 种扁平指令，LF/CRLF，输出 v1 IR；诊断和退出码同 v21。结构块和参数表仍由 `node aion.cjs pack-ir` 展开。
+- `node build-check.cjs --pack` 构建 `aion-pack.exe`。与 v21 编译器同目录时用 Git Bash `set -o pipefail; ./aion-pack.exe < baseline.aion | ./aion-compile.exe > result.exe`。前端读 1..64 行、至多 1024 字节，支持 12 种扁平指令，LF/CRLF，输出 v1 IR；诊断和退出码同 v21。
 - `flat-source.h` 定界并识别操作名，`parse-digit.aion` 逐位检查无符号十进制累积，C 以 64 位独立比对。`validate-record` 复核程序语义，`ir-codec` 生成记录。前端 6656 字节，编译器 9216 字节；成品只导入 KERNEL32，构建工具本身仍用 Node.js 和 MinGW-w64。抽取 CRC 和二进制输出逻辑后旧工具重建文件字节有变化，v18..v21 基线与 CRC 错误样本的退出码、标准输出及错误输出与历史工具一致。
-- 无 Node.js/GCC 的 PATH 下，扁平化的 16 个程序均与种子 IR、EXE 一致，8 个样本通过独立预期限时执行。覆盖 1792 组数字状态、32 个非法源码、3 个错误组件、分段读取与超时。v0 五个与 v2 窗口 EXE 仍与历史一致。
+- 无 Node.js/GCC 的 PATH 下，扁平化的 16 个程序均与种子 IR、EXE 一致，8 个样本通过独立预期限时执行。覆盖 1792 组数字状态、32 个非法源码、3 个错误组件、分段读取与超时。
+
+## 当前：AION v23 / 独立嵌套条件前端
+
+- `aion-pack.exe` 新增 `ifz/ifnz/end`。按物理行识别整份程序的结构化模式，仅在此模式允许空格缩进且拒绝显式跳过。`flat-source.h` 以有界栈配对、保留源码行号；`parse-block.aion` 由分支索引、块尾位置、方向算出反向条件指令和跳过条数，C 独立复核，再对全部指令做语义检查。`each` 仍需宿主展开。
+- 前端 7680 字节，两次构建一致；后端 9216 字节，与 v22 逐字节一致。无 Node.js/GCC 的 PATH 下直接编译 `nested.aion`，初值 8/7/4 返回 25/8/5。`parse-block.aion` 本身可由该管道直接编译。实测 8324 组位置方向、1..31 层嵌套、14 个诊断行号、5 种错误组件、18 个扁平化样本的 IR 和 EXE。v0 五个与 v2 窗口 EXE 与历史一致。
 - 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs && node verify-rebuild-ir.cjs && node verify-check.cjs && node verify-front.cjs` 通过。
-- 下一步：让独立前端支持嵌套 `ifz/ifnz/end`，验证跳距回填、缺失结束符、空块及与显式跳过混用的拒绝，之后再接入 `each`。
+- 下一步：支持 `each` 和 `$0..$7`，保留 2..8 等宽行、1..8 列、禁止嵌套 `each`、展开最多 64 条及错误行列追踪，直接编译全部现有合法 `.aion` 源码。

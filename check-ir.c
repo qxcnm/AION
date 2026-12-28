@@ -159,6 +159,12 @@ static void decode(uint32_t count) {
 }
 #endif
 
+#ifdef AION_PACK
+#define RECORD_LINE(i) source_line[i]
+#else
+#define RECORD_LINE(i) ((i) + 1)
+#endif
+
 static void validate(uint32_t count) {
     for (uint32_t i = 0; i < count; ++i) {
         uint32_t id = records[i].id, value = records[i].value;
@@ -170,9 +176,9 @@ static void validate(uint32_t count) {
         else if (id == 9 && value > 31) reason = "expected shift 0..31";
         else if (id >= 11 && (!value || value > count - i - 1)) reason = "invalid forward skip";
         if (s[0] != id || s[1] != value || s[2] != i || s[3] != count || s[5] != status || s[7] != 1 ||
-            ((status != 0) != (reason != NULL))) fail(1, "record validator disagreement", i + 1);
-        if (reason) fail(2, reason, i + 1);
-        if (s[4] != (id >= 11 ? i + 1 + value : 0)) fail(1, "branch target disagreement", i + 1);
+            ((status != 0) != (reason != NULL))) fail(1, "record validator disagreement", RECORD_LINE(i));
+        if (reason) fail(2, reason, RECORD_LINE(i));
+        if (s[4] != (id >= 11 ? i + 1 + value : 0)) fail(1, "branch target disagreement", RECORD_LINE(i));
         records[i].target = s[4];
     }
 }

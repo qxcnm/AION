@@ -1,0 +1,14 @@
+set 8
+store 0
+gt 5
+ifnz
+  load 0
+  and 1
+  ifz
+    load 0
+    mul 3
+    store 0
+  end
+end
+load 0
+add 1
