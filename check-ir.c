@@ -34,7 +34,11 @@ static void number(uint32_t n) {
 }
 
 static void finish(UINT status) {
+#ifdef AION_COMPILE
+    HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
+#else
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+#endif
     put('\n');
     for (DWORD pos = 0; pos < used;) {
         DWORD n = 0;
@@ -196,6 +200,7 @@ static void layout(uint32_t count) {
     }
 }
 
+#ifndef AION_COMPILE
 static void list(const uint32_t *values, uint32_t count) {
     put('[');
     for (uint32_t i = 0; i < count; ++i) {
@@ -204,6 +209,7 @@ static void list(const uint32_t *values, uint32_t count) {
     }
     put(']');
 }
+#endif
 #endif
 
 #ifdef AION_ENCODE
@@ -260,6 +266,29 @@ static void encode(uint32_t count) {
     }
 }
 
+#ifdef AION_COMPILE
+#include "integer-pe.h"
+
+static void emit_program(uint32_t count) {
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD type = GetFileType(out);
+    if (type != FILE_TYPE_PIPE && type != FILE_TYPE_DISK) fail(1, "redirect binary stdout", 0);
+    BOOL slots = FALSE;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (records[i].id >= 6 && records[i].id <= 8) slots = TRUE;
+    }
+    DWORD length = offsets[count + 1];
+    if (length > sizeof code) fail(1, "code exceeds buffer", 0);
+    DWORD size = build_image(code, length, slots);
+    if (!size) fail(1, "invalid program size", 0);
+    for (DWORD pos = 0; pos < size;) {
+        DWORD n = 0;
+        if (!WriteFile(out, (const BYTE *)&image + pos, size - pos, &n, NULL) || !n) fail(1, "write failed", 0);
+        pos += n;
+    }
+    ExitProcess(0);
+}
+#else
 static void hex_code(uint32_t size) {
     static const char hex[] = "0123456789abcdef";
     for (uint32_t i = 0; i < size; ++i) {
@@ -268,12 +297,18 @@ static void hex_code(uint32_t size) {
     }
 }
 #endif
+#endif
 
 void start(void) {
     DWORD size = read_input();
     uint32_t count = check_frame(size);
     decode(count);
     validate(count);
+#ifdef AION_COMPILE
+    layout(count);
+    encode(count);
+    emit_program(count);
+#else
     text("{\"ok\":true,\"instructions\":"); number(count);
 #ifdef AION_LAYOUT
     layout(count);
@@ -315,4 +350,5 @@ void start(void) {
 #endif
     text("]}");
     finish(0);
+#endif
 }

@@ -8,7 +8,7 @@ const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { crc32 } = require('node:zlib');
 const { build } = require('./build-check.cjs');
 const { kernel, layouts } = require('./audit.cjs');
-const { compileStep } = require('./seed.cjs');
+const { compile, compileStep } = require('./seed.cjs');
 const { link } = require('./native.cjs');
 const { packIR, unpackIR, unpackNative } = require('./ir.cjs');
 
@@ -40,23 +40,30 @@ function inspect(file) {
   console.log(`PASS ${image.length} bytes, x64, 9 KERNEL32 imports, isolated PATH`);
 }
 
-function check(file, input, status = 0, stdin = 'pipe') {
-  const child = spawnSync(file, [], { ...options, cwd: path.dirname(file), input,
-    stdio: [stdin, 'pipe', 'pipe'], maxBuffer: 8192 });
-  if (child.error) throw child.error;
-  assert.equal(child.status, status, child.stdout.toString());
-  assert.equal(child.stderr.length, 0);
-  const reply = JSON.parse(child.stdout);
+function response(stdout, stderr, status, binary) {
+  if (binary && status) assert.equal(stdout.length, 0, 'unexpected binary output on failure');
+  else assert.equal(stderr.length, 0);
+  if (binary && !status) return stdout;
+  const reply = JSON.parse(binary ? stderr : stdout);
   assert.equal(reply.ok, status === 0);
   if (status) assert.deepEqual(Object.keys(reply).sort(), reply.row ? ['error', 'ok', 'row'] : ['error', 'ok']);
   return reply;
 }
 
-async function pipe(file, data, expected) {
+function check(file, input, status = 0, stdin = 'pipe', binary = path.basename(file) === 'aion-compile.exe') {
+  const child = spawnSync(file, [], { ...options, cwd: path.dirname(file), input,
+    stdio: [stdin, 'pipe', 'pipe'], maxBuffer: 8192 });
+  if (child.error) throw child.error;
+  assert.equal(child.status, status, (binary ? child.stderr : child.stdout).toString());
+  return response(child.stdout, child.stderr, status, binary);
+}
+
+async function pipe(file, data, expected, binary) {
   const child = spawn(file, [], { ...options, cwd: path.dirname(file) });
   const closed = once(child, 'close');
-  const chunks = [];
+  const chunks = [], errors = [];
   child.stdout.on('data', chunk => chunks.push(chunk));
+  child.stderr.on('data', chunk => errors.push(chunk));
   if (data) {
     child.stdin.write(data.subarray(0, 4));
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -65,7 +72,7 @@ async function pipe(file, data, expected) {
   const [status, signal] = await closed;
   assert.equal(signal, null);
   assert.equal(status, data ? 0 : 1);
-  const reply = JSON.parse(Buffer.concat(chunks));
+  const reply = response(Buffer.concat(chunks), Buffer.concat(errors), status, binary);
   if (data) assert.deepEqual(reply, expected);
   else assert.deepEqual(reply, { ok: false, error: 'stdin timeout' });
 }
@@ -75,6 +82,68 @@ function edit(frame, index, value) {
   copy[index] = value;
   copy.writeUInt32LE(crc32(copy.subarray(0, -4)), copy.length - 4);
   return copy;
+}
+
+function checkImage(source, image) {
+  assert.deepEqual(image, compile(source));
+  const pe = image.readUInt32LE(0x3c);
+  const opt = pe + 24;
+  const section = opt + 240;
+  const size = image.readUInt32LE(section + 8);
+  assert.equal(image.toString('ascii', 0, 2), 'MZ');
+  assert.equal(image.readUInt32LE(pe), 0x4550);
+  assert.equal(image.readUInt16LE(pe + 4), 0x8664);
+  assert.equal(image.readUInt16LE(pe + 6), 1);
+  assert.equal(image.readUInt16LE(opt), 0x20b);
+  assert.equal(image.readUInt32LE(opt + 16), 4096);
+  assert.equal(image.readUInt32LE(opt + 56), 8192);
+  assert.equal(image.readUInt16LE(opt + 70), 0x160);
+  assert.equal(image.readUInt32LE(opt + 108), 16);
+  assert.deepEqual(image.subarray(opt + 112, section), Buffer.alloc(128));
+  assert.equal(image.readUInt32LE(section + 12), 4096);
+  assert.equal(image.readUInt32LE(section + 16), image.length - 512);
+  assert.equal(image.readUInt32LE(section + 20), 512);
+  assert.equal(image.readUInt32LE(section + 36), 0x60000020);
+  assert.ok(size > 0 && size <= 1024);
+  assert.equal(image.length, size <= 512 ? 1024 : 1536);
+  assert.equal(image[512 + size - 1], 0xc3);
+  assert.ok(image.subarray(512 + size).every(byte => byte === 0));
+  return size;
+}
+
+function runPrograms(file) {
+  const dir = path.dirname(file);
+  const exe = path.join(dir, 'program.exe');
+  const branch = fixture('branch');
+  const examples = [
+    [fixture('baseline'), 32], [fixture('candidate'), 22], [branch, 28], [branch.replace('gt 11', 'gt 12'), 7],
+    ['set 0\nsub 1\nmul 2\nadd 3', 1], ['set 4294967295\nshr 1', 2147483647],
+    ['set 2147483649\nmul 3', 2147483651], ['set 42\nload 0\nplus 7', 0],
+    ['set 123\nskipnz 62\n' + 'gt 1\n'.repeat(62), 123], ['set 1\n' + 'gt 0\n'.repeat(63), 1, 699],
+  ];
+  for (const [gt, add, size] of [[45, 2, 511], [46, 0, 512], [42, 9, 513]]) {
+    examples.push(['set 1\n' + 'gt 0\n'.repeat(gt) + 'add 0\n'.repeat(add), 1, size]);
+  }
+  for (const [gt, add, size] of [[44, 0, 511], [40, 9, 512], [41, 7, 513]]) {
+    examples.push(['set 1\nstore 7\n' + 'gt 0\n'.repeat(gt) + 'add 0\n'.repeat(add) + 'load 7', 1, size]);
+  }
+  for (const [source, expected, length] of examples) {
+    const image = check(file, packIR(source));
+    const size = checkImage(source, image);
+    if (length !== undefined) assert.equal(size, length);
+    fs.writeFileSync(exe, image, { flag: 'wx' });
+    try {
+      assert.deepEqual(fs.readFileSync(exe), compile(source));
+      const result = spawnSync(exe, [], { ...options, cwd: dir, timeout: 2000, stdio: 'ignore' });
+      if (result.error) throw result.error;
+      assert.equal(result.signal, null);
+      assert.ok(Number.isInteger(result.status));
+      assert.equal(result.status >>> 0, expected);
+    } finally {
+      fs.unlinkSync(exe);
+    }
+  }
+  console.log(`PASS ${examples.length} verified native executions, 511/512/513-byte boundaries with and without slots`);
 }
 
 function checkLengths(file, mode) {
@@ -93,6 +162,10 @@ function checkLengths(file, mode) {
     }
     const source = lines.join('\r\n');
     const result = check(file, packIR(source));
+    if (mode === 'compile') {
+      checkImage(source, result);
+      continue;
+    }
     const offsets = [0];
     for (const n of expected) offsets.push(offsets.at(-1) + n);
     assert.equal(result.instructions, count);
@@ -106,7 +179,8 @@ function checkLengths(file, mode) {
       { instruction: 2, target: count + 1, bytes: code.readInt32LE(9) },
     ] : []);
   }
-  console.log('PASS 1..64 instructions, independent widths and seed displacements');
+  console.log(mode === 'compile' ? 'PASS complete PE and permissions for 1..64 instructions'
+    : 'PASS 1..64 instructions, independent widths and seed displacements');
 }
 
 function checkDisagreements(dir, mode) {
@@ -116,7 +190,11 @@ function checkDisagreements(dir, mode) {
   const faults = [
     ['width', /width disagreement/], ['scan', /block size disagreement/], ['fixup', /layout disagreement/],
   ];
-  if (mode === 'encode') {
+  if (mode === 'compile') {
+    flags.push('-DAION_COMPILE');
+    faults.push(['codec', /IR codec disagreement/], ['validate', /validator disagreement/, 'set 1']);
+  }
+  if (mode === 'encode' || mode === 'compile') {
     components.push('imm', 'slot', 'flow');
     flags.push('-DAION_ENCODE');
     faults.push(
@@ -135,7 +213,7 @@ function checkDisagreements(dir, mode) {
     }
     try {
       link(dir, 'check-ir.c', 'fault.exe', assembly, flags);
-      assert.match(check(file, packIR(program), 1).error, reason);
+      assert.match(check(file, packIR(program), 1, 'pipe', mode === 'compile').error, reason);
     } finally {
       fs.rmSync(file, { force: true });
     }
@@ -158,7 +236,12 @@ async function verify(mode) {
     const sources = [...files.map(fixture), 'set 0', 'set 4294967295\n' + 'add 4294967295\n'.repeat(63),
       'set 0\nskipnz 62\n' + 'gt 0\n'.repeat(62), dense.join('\n')];
     const expected = [];
-    if (mode !== 'check') {
+    if (mode === 'compile') {
+      for (const source of sources) expected.push(compile(source));
+      checkLengths(file, mode);
+      runPrograms(file);
+      checkDisagreements(dir, mode);
+    } else if (mode !== 'check') {
       for (let i = 0; i < sources.length; i += 3) {
         for (const { matched, ...report } of layouts(sources.slice(i, i + 3))) {
           assert.equal(matched, true);
@@ -213,8 +296,8 @@ async function verify(mode) {
       assert.match(reply.error, op === 9 ? /shift/ : op < 9 ? /slot/ : /forward skip/);
     }
     assert.match(check(file, undefined, 1, 'ignore').error, /stdin/);
-    await pipe(file, bytes, ball);
-    await pipe(file);
+    await pipe(file, bytes, ball, mode === 'compile');
+    await pipe(file, null, null, mode === 'compile');
     console.log('PASS disk, fragmented pipe, timeout, 32 invalid frames and no partial success');
   } finally {
     for (const item of [file, sample]) fs.rmSync(item, { force: true });
@@ -223,7 +306,7 @@ async function verify(mode) {
 }
 
 async function main() {
-  for (const mode of ['check', 'layout', 'encode']) await verify(mode);
+  for (const mode of ['check', 'layout', 'encode', 'compile']) await verify(mode);
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

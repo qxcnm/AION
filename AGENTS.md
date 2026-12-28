@@ -137,9 +137,15 @@
 - `node build-check.cjs --layout` 构建 `aion-layout.exe`。在工具目录用 `./aion-layout.exe < ball.aionir`，输入、限额和退出码同 v18。新增 `width/scan/fixup` 三个 AION 函数参与宽度、组内及组间累计和、起止位置和分支位移计算，C 层独立复核。输出布局 JSON 含返回指令的位置和长度；`stepBytes` 是预计函数长度。构建依赖同 v18。
 - 实测 7680 字节，两次构建一致；无 Node.js/GCC 的 PATH 下核对 15 个样本和 4 个边界程序、1..64 全长度及 32 个非法帧。用受限的 `set 0` 依次替换三种布局组件，全部在输出前拒绝。交替 5 轮含启动和 JSON 解析：小球 IR 原生布局中位 76 ms；源码 `layout` 中位 846 ms，后者另含文本解析、候选编码及种子字节复核，工作范围不同。
 
-## 当前：AION v20 / 独立原生 IR 编码器
+## AION v20 / 独立原生 IR 编码器（`ba9c5a0`）
 
 - `node build-check.cjs --encode` 构建 `aion-encode.exe`。在工具目录运行 `./aion-encode.exe < ball.aionir`。构建依赖同 v18，运行只导入 KERNEL32 的 9 个函数。v19 基础上接入 `imm/slot/flow`，8 个 AION 组件同进程工作。C 层逐条核对宽度、位置、返回长度、指令字节和填充，整份通过才输出 `codeHex`（Win64 叶函数，`uint32_t step(uint32_t state[8])`）和布局。输入和候选函数均只作数据。
 - 成品 9216 字节，两次构建一致。无 Node.js/GCC 的 PATH 下通过 1..64 全长度、699 字节最长函数、15 个样本、4 个边界程序、32 个非法帧和 8 个错误组件替换测试；另逐字节匹配 4 个手写向量及 GNU `as` 的 224 字节全指令样本。小球函数 272 字节。相同 IR 交替运行 5 轮，含启动和 JSON 解析，v19 布局与 v20 编码中位 32、45 ms。
-- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs && node verify-rebuild-ir.cjs && node verify-check.cjs` 通过。v0 五个、v2 窗口及 v18/v19 工具均与历史 EXE 一致。
-- 下一步：让原生工具将已核验函数封装为单次运行的受限整数 PE。先与种子按完整文件逐字节对照，仅对通过独立验证的项目样本限时执行；保留零导入、固定状态区和拒绝路径。
+
+## 当前：AION v21 / 独立原生 IR 编译器
+
+- `node build-check.cjs --compile` 构建并打印 `aion-compile.exe` 路径。已有编译器与单份 `.aionir` 后，在 Git Bash 新目录用 `./aion-compile.exe < baseline.aionir > result.exe`。编译成功退出 0，标准输出为 PE 二进制；输入错误退出 2、内部或接口错误退出 1，诊断 JSON 走 stderr。仅使用成功且核验通过的产物，执行自建样本限时 2 秒。
+- IR 到 EXE 仅需 Windows x64。编译器 9216 字节，两次构建一致；8 个 AION 组件生成、核对函数，`integer-pe.h` 负责单节 PE32+ 封装。产物单次整数计算，必要时初始化 8 个零槽，返回累加器作为退出码，单个 RX 节、无 DLL 导入。编译器自身的构建仍用 Node.js 和 MinGW-w64；文本转 IR 用 `node aion.cjs pack-ir`。
+- 无 Node.js/GCC 的 PATH 中核对 1..64 条指令的完整文件与权限，16 个受限样本逐字节对照种子后实际执行，含有槽/无槽的 511、512、513 字节边界。基线与分支 EXE 各 1024 字节，分别返回 32、28。32 个非法输入、10 个错误组件均在输出 PE 前拒绝。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs && node verify-rebuild-ir.cjs && node verify-check.cjs` 通过。v0 五个、v2 窗口及 v18/v19/v20 工具均与历史 EXE 一致。
+- 下一步：独立原生文本前端，先把扁平 `.aion` 转成 v1 IR，对照 `pack-ir` 验证字节、数字范围、行数和拒绝路径，再考虑结构块和参数表。

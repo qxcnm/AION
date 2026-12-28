@@ -11,17 +11,18 @@ const { kernel, irCandidates, layoutKernels, kernels } = require('./audit.cjs');
 function build(mode = 'check') {
   assert.equal(process.platform, 'win32');
   assert.equal(process.arch, 'x64');
-  assert.ok(['check', 'layout', 'encode'].includes(mode), 'unknown native tool');
+  assert.ok(['check', 'layout', 'encode', 'compile'].includes(mode), 'unknown native tool');
   const groups = [['codec', 'validate']];
   const options = ['-nostdlib', '-Wl,--entry=start', '-s'];
   if (mode !== 'check') {
     groups.push(layoutKernels);
     options.push('-DAION_LAYOUT');
   }
-  if (mode === 'encode') {
+  if (mode === 'encode' || mode === 'compile') {
     groups.push(kernels);
     options.push('-DAION_ENCODE');
   }
+  if (mode === 'compile') options.push('-DAION_COMPILE');
   const names = groups.flat();
   const sources = names.map(kernel);
   const outputs = [];
@@ -46,8 +47,8 @@ function build(mode = 'check') {
 
 if (require.main === module) {
   const args = process.argv.slice(2);
-  assert.ok(!args.length || (args.length === 1 && ['--layout', '--encode'].includes(args[0])),
-    'usage: node build-check.cjs [--layout | --encode]');
+  assert.ok(!args.length || (args.length === 1 && ['--layout', '--encode', '--compile'].includes(args[0])),
+    'usage: node build-check.cjs [--layout | --encode | --compile]');
   console.log(build(args.length ? args[0].slice(2) : 'check'));
 }
 module.exports = { build };
