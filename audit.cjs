@@ -5,6 +5,7 @@ const path = require('node:path');
 const { parse, MAX_BYTES } = require('./parse.cjs');
 const { compileStep } = require('./seed.cjs');
 const { batch } = require('./batch.cjs');
+const { measureMany, MAX_PROGRAMS } = require('./layout.cjs');
 
 // [kernel, operation ID, encoded length]
 const forms = {
@@ -28,13 +29,27 @@ function seedRows(name, text) {
   return batch(kernel(name), text).rows;
 }
 
-function plan(source, groups, place) {
-  const program = parse(source);
-  program.push({ op: 'ret', value: 0 });
-  const targets = program.map(({ op, value }, i) =>
-    op === 'skipz' || op === 'skipnz' ? i + 1 + value : null);
-  const native = place?.(program.map(({ op }) => forms[op][1]), targets);
-  if (place && native?.length !== program.length) throw new Error('missing layout rows');
+function prepare(sources) {
+  if (!Array.isArray(sources) || !sources.length || sources.length > MAX_PROGRAMS) {
+    throw new SyntaxError('expected 1..3 programs');
+  }
+  return sources.map((source, index) => {
+    let program;
+    try {
+      if (typeof source !== 'string') throw new SyntaxError('expected AION source string');
+      program = parse(source);
+    } catch (error) {
+      error.program = index + 1;
+      throw error;
+    }
+    program.push({ op: 'ret', value: 0 });
+    const targets = program.map(({ op, value }, i) =>
+      op === 'skipz' || op === 'skipnz' ? i + 1 + value : null);
+    return { program, targets, ids: program.map(({ op }) => forms[op][1]) };
+  });
+}
+
+function plan({ program, targets }, groups, native) {
   const offsets = [0];
   for (const { op } of program) offsets.push(offsets.at(-1) + forms[op][2]);
   const parts = Array(program.length);
@@ -54,10 +69,12 @@ function plan(source, groups, place) {
   return parts;
 }
 
-function candidates(sources, encodeRows, place) {
-  if (!Array.isArray(sources) || !sources.length || sources.length > 3) throw new RangeError('expected 1..3 programs');
+function encode(prepared, encodeRows, measured) {
   const groups = new Map();
-  const programs = sources.map(source => plan(source, groups, place));
+  const programs = prepared.map((item, index) => {
+    if (measured && measured[index]?.length !== item.program.length) throw new Error('missing layout rows');
+    return plan(item, groups, measured?.[index]);
+  });
   for (const [name, jobs] of groups) {
     const rows = encodeRows(name, JSON.stringify(jobs.map(job => job.input)));
     if (rows.length !== jobs.length) throw new Error(`encoder ${name}: wrong row count`);
@@ -75,30 +92,44 @@ function candidates(sources, encodeRows, place) {
   return programs.map(parts => ({ instructions: parts.length - 1, code: Buffer.concat(parts) }));
 }
 
+function candidates(sources, encodeRows, place) {
+  const prepared = prepare(sources);
+  const measured = place && prepared.map(({ ids, targets }) => place(ids, targets));
+  return encode(prepared, encodeRows, measured);
+}
+
 function candidate(source) {
   return candidates([source], seedRows)[0];
 }
 
-function audit(source, place) {
-  const [{ instructions, code }] = candidates([source], seedRows, place);
-  const reference = compileStep(source);
-  if (!code.equals(reference)) throw new Error('candidate differs from seed');
+function compare(source, { instructions, code }) {
+  if (!code.equals(compileStep(source))) throw new Error('candidate differs from seed');
   return { ok: true, instructions, stepBytes: code.length, matched: true };
 }
 
-function layout(source) {
-  const { measure } = require('./layout.cjs');
-  const offsets = [], widths = [], branches = [];
-  const result = audit(source, (ids, targets) => {
-    const rows = measure(ids, targets, (name, inputs) => seedRows(name, JSON.stringify(inputs)));
-    for (const [i, row] of rows.entries()) {
+function audit(source, place) {
+  return compare(source, candidates([source], seedRows, place)[0]);
+}
+
+function layouts(sources) {
+  const prepared = prepare(sources);
+  const measured = measureMany(prepared, (name, inputs) => seedRows(name, JSON.stringify(inputs)));
+  const outputs = encode(prepared, seedRows, measured);
+  return outputs.map((output, index) => {
+    const result = compare(sources[index], output);
+    const { targets } = prepared[index];
+    const offsets = [], widths = [], branches = [];
+    for (const [i, row] of measured[index].entries()) {
       offsets.push(row.offset);
       widths.push(row.width);
       if (targets[i] !== null) branches.push({ instruction: i + 1, target: targets[i] + 1, bytes: row.delta });
     }
-    return rows;
+    return { ...result, offsets, widths, branches };
   });
-  return { ...result, offsets, widths, branches };
 }
 
-module.exports = { audit, layout, candidate, candidates, kernel, kernels };
+function layout(source) {
+  return layouts([source])[0];
+}
+
+module.exports = { audit, layout, layouts, candidate, candidates, kernel, kernels };

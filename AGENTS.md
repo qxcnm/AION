@@ -76,8 +76,13 @@
 - `rebuild.cjs` 由种子构建第一代，合并三个源程序的编码任务，分支仍按各自指令边界计算。第一代生成第二代，第二代生成第三代，第三代生成输入程序的批处理 EXE 并执行。函数先与 `compileStep` 比对；`withVerified` 写出前及启动前分别与种子整份 EXE 比对，每进程限时 2 秒。Node.js 负责 v6 所列环节及每代的独立复核，仍依赖种子。
 - 实测第二、三代各三个 EXE 均为 2048 字节，与第一代逐字节相同。小球任务验证实际 9 次编码器启动、1 次目标启动及全槽结果。分别翻转三代输出的一位，均阻止后续启动；另验截断、错配、头部/代码/填充修改及落盘后修改。筛选器受限 PATH 下返回 2、7、0。
 
-## 当前：AION v8 / 原生布局对照
+## AION v8 / 原生布局对照（`ecda3e5`）
 
 - `node aion.cjs layout < ball.aion`：`offsets`、`widths` 为逐条字节起点和长度，含末尾返回。`branches` 中 `instruction`、`target` 从 1 起按展开后指令计，`bytes` 从分支末尾算。`layout-width.aion` 按操作编号求宽度；`layout-scan.aion` 两轮前缀和（8 条一组，再累加组长）；`layout-fixup.aion` 求起止位置和位移。返回不占 64 个扫描槽。宿主解析、分组、选取目标边界，逐项对照 v7，再用原生宽度与跳距驱动候选编码并比对种子函数。`audit/rebuild` 保留 v7 布局作为基线。
-- `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs` 全通过。覆盖 8 个组边界、3/682 字节位移、62 个分支共用返回点、嵌套、错误注入、三个布局程序自身和小球 272 字节。v0 五个及 v2 窗口 EXE 与历史一致。
-- 本机 Node `execFileSync` 交替调用小球 CLI 各 3 次，含启动和结果解析的中位耗时 `audit` 747 ms、`layout` 1103 ms；新路径额外启动 4 个进程。下一步试跨程序合批，减少重复启动，验证不同程序边界和跳距隔离，再考虑接入三代重建。
+- 验收覆盖 8 个组边界、3/682 字节位移、62 个分支共用返回点、嵌套、错误注入、三个布局程序自身和小球 272 字节。本机 Node `execFileSync` 交替调用小球 CLI 各 3 次，含启动和结果解析的中位耗时 `audit` 747 ms、`layout` 1103 ms；新路径额外启动 4 个进程。
+
+## 当前：AION v9 / 跨程序布局与编码合批
+
+- Git Bash：`node aion.cjs layouts <<< '["set 0","set 1\nadd 2"]'`。标准输入为 1..3 个源码字符串的 JSON 数组，外层限 4096 字节，每个程序仍限 1024 字节、64 行、展开 64 条。按输入顺序返回 `programs`，任一源程序非法，整批在启动前拒绝。`program`、`line`、`row` 从 1 起。`measureMany` 逐阶段合批后切回各自结果，分程序处理扫描、前向跳转和返回边界；最多 195 条布局记录、24 个扫描块。
+- `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs` 通过。含满载、换序、重复、跨程序越界和第二程序布局故障拦截。v0 五个及 v2 窗口 EXE 与历史一致。
+- 三个编码器（imm/slot/flow）逐个 `layout` 与一次 `layouts` 完整结果一致，原生启动 21→7 次。本机 `execFileSync` 交替 3 轮，含 CLI 启动及 JSON 解析的中位数 3341→1118 ms。下一步：在保留 v7 基线和篡改拒绝的前提下，把布局与编码组件分两组合批接入三代重建。

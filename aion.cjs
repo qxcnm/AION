@@ -5,13 +5,13 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { build, MAX_BYTES } = require('./seed.cjs');
 
-async function readSource() {
+async function readSource(limit = MAX_BYTES) {
   if (process.stdin.isTTY) throw new SyntaxError('pipe AION source to stdin');
   const timeout = setTimeout(() => process.stdin.destroy(new Error('stdin timeout')), 5000);
   try {
     let source = '';
     for await (const chunk of process.stdin) {
-      if (source.length + chunk.length > MAX_BYTES) throw new SyntaxError('expected at most 1024 ASCII bytes');
+      if (source.length + chunk.length > limit) throw new SyntaxError(`expected at most ${limit} ASCII bytes`);
       source += chunk.toString('latin1');
     }
     return source;
@@ -43,6 +43,18 @@ function run(image) {
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
+  if (action === 'layouts' && args.length === 0) {
+    const { layouts } = require('./audit.cjs');
+    const input = await readSource(4096);
+    let sources;
+    try {
+      sources = JSON.parse(input);
+    } catch {
+      throw new SyntaxError('expected a JSON array of AION source strings');
+    }
+    console.log(JSON.stringify({ ok: true, programs: layouts(sources) }));
+    return;
+  }
   if (['audit', 'layout'].includes(action) && args.length === 0) {
     const inspect = require('./audit.cjs')[action];
     console.log(JSON.stringify(inspect(await readSource())));
@@ -54,7 +66,7 @@ async function main() {
     return;
   }
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
-    throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | rebuild JSON_ROWS < source.aion');
+    throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | rebuild JSON_ROWS < source.aion; node aion.cjs layouts < sources.json');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {
@@ -70,6 +82,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.log(JSON.stringify({ ok: false, error: error.message, line: error.line, row: error.row }));
+  console.log(JSON.stringify({ ok: false, error: error.message, program: error.program, line: error.line, row: error.row }));
   process.exitCode = error instanceof SyntaxError ? 2 : 1;
 });
