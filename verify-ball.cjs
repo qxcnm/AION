@@ -8,10 +8,7 @@ const { once } = require('node:events');
 const { build } = require('./ball.cjs');
 const { compileStep } = require('./seed.cjs');
 
-async function verify() {
-  assert.throws(() => compileStep('set 0\nskipz 1\nstore 8'), SyntaxError);
-  assert.throws(() => compileStep('set 0\nskipz 2\nadd 1'), SyntaxError);
-  const cwd = build(true);
+async function verifyWindow(cwd, capture) {
   const file = path.join(cwd, 'AION.exe');
   const probe = path.join(cwd, 'probe.exe');
   const image = fs.readFileSync(file);
@@ -21,16 +18,18 @@ async function verify() {
   const headers = execFileSync('objdump', ['-p', file], { encoding: 'utf8', timeout: 5000 });
   const imports = Array.from(headers.matchAll(/DLL Name: (\S+)/g), m => m[1].toLowerCase());
   assert.deepEqual(imports.sort(), ['gdi32.dll', 'kernel32.dll', 'user32.dll']);
+  const probeImage = fs.readFileSync(probe);
   for (const name of ['start', 'ball']) {
     const bytes = compileStep(fs.readFileSync(path.join(__dirname, name + '.aion'), 'latin1'));
     assert.ok(image.includes(bytes), name);
+    assert.ok(probeImage.includes(bytes), `probe ${name}`);
   }
   console.log(`PASS native GUI with both AION functions; imports: ${imports.join(', ')}`);
   const app = spawn(file, [], { cwd, timeout: 15000, killSignal: 'SIGKILL', stdio: 'ignore' });
   try {
     const closed = once(app, 'close');
     const args = [String(app.pid)];
-    if (process.argv.includes('--capture')) args.push('--capture');
+    if (capture) args.push('--capture');
     const test = spawn(probe, args, {
       cwd, timeout: 10000, killSignal: 'SIGKILL', windowsHide: true, stdio: 'inherit',
     });
@@ -43,4 +42,12 @@ async function verify() {
   }
 }
 
-verify().catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) {
+  assert.throws(() => compileStep('set 0\nskipz 1\nstore 8'), SyntaxError);
+  assert.throws(() => compileStep('set 0\nskipz 2\nadd 1'), SyntaxError);
+  verifyWindow(build(true), process.argv.includes('--capture')).catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
+module.exports = { verifyWindow };

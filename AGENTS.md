@@ -166,8 +166,14 @@
 - Git Bash：`set -o pipefail; ./aion-pack.exe < select-sum.aion | ./aion-compile.exe > result.exe`。前后端均 9216 字节，使用时仅需 Windows x64，工具自身仍用 Node.js 与 MinGW-w64 构建。20 个合法样本原文、扁平版及 CRLF 版本得到一致 IR，原文经原生管道生成的完整 PE 与种子一致。`select-sum` 选择 7、9 求和返回 16。
 - 实测 4544 个单元定位用例、8 个表程序执行、17 个带定位的拒绝案例和错误组件拦截。
 
-## 当前：AION v25 / 独立 COFF 目标文件输出
+## AION v25 / 独立 COFF 目标文件输出（`92923ce`）
 
 - `node build-check.cjs --object` 构建 `aion-object.exe`。有原生工具后在其目录运行 `set -o pipefail; ./aion-pack.exe < ball.aion | ./aion-object.exe > ball.obj`。`step-coff.h` 只封装通过逐条核验的函数，单 `.text` 只读执行节，零重定位、零未定义符号。固定 Win64 接口 `uint32_t aion_step(uint32_t state[8])`，调用者提供 8 个可写 u32 槽。构建工具和链接 C 仍用 MinGW-w64，工具自身初始构建还用 Node.js。
-- 实测工具 8704 字节，两次构建一致。`ball.obj` 364 字节，函数体 272 字节。与 `batch.c` 链接后，按 v4 管道协议独立检查小球 3 组、筛选器 256 组返回值和全部状态。`nm`、`objdump` 复核符号与重定位。v23 全部 17 组验收通过；`verify-check.cjs` 新增 20 份样本、1..64 条全长度、32 个非法输入和 10 个错误组件的目标文件检查。v0 五个、v2 窗口与 v24 整数编译器均保持历史字节。
-- 下一步：用独立前端和目标文件工具重建小球窗口，在链接前验证两个函数及受限符号重命名，和原窗口做输入、运动、碰撞与退出对照。
+- 实测工具 8704 字节，两次构建一致。`ball.obj` 364 字节，函数体 272 字节。与 `batch.c` 链接后，按 v4 管道协议独立检查小球 3 组、筛选器 256 组返回值和全部状态。`nm`、`objdump` 复核符号与重定位。`verify-check.cjs` 新增 20 份样本、1..64 条全长度、32 个非法输入和 10 个错误组件的目标文件检查。
+
+## 当前：AION v26 / 通过原生工具链重建窗口
+
+- Git Bash：`bash build-ball.sh 工具目录名`，参数为脚本所在目录下含可信 `aion-pack.exe` 和 `aion-object.exe` 的子目录名；两工具与脚本同目录时用 `bash build-ball.sh .`。脚本在新 `aion-run-*` 生成 `start.obj`、`ball.obj` 和 `AION.exe`。现有两工具可在无 Node.js 的 PATH 下编译 AION 源码，依赖 Git Bash、MinGW-w64 GCC 和 nm 等工具完成构建；窗口层仍为 C，初始工具生成及独立验收用 Node.js。
+- `objcopy --redefine-sym` 把初始化代码节由 36 字节补齐到 48 字节，改为核对 COFF 头和固定符号后只替换末尾等长名 `aion_init` / `aion_tick`，链接前用 cmp 和 nm 复核。两个函数保持 36 和 272 字节。窗口 EXE 仍为 8192 字节；单独链接时第二个函数因对齐偏移 12 字节，完整文件与 v2 不同。
+- 全量为 v23 的 17 组命令再加 `node verify-ball-native.cjs`，18 组通过。原路径与新路径各对照 4096 帧、82 次碰撞和窗口操作，暂停单步到第 53 帧的 816×568 客户区 BMP 逐字节一致。验证非法源码中止及清理、两份完整 COFF、两个独立目录构建结果一致。v0 五个与原 v2 窗口均复现。
+- 下一步：为原生编译组件提供固定白名单符号的目标文件输出，覆盖 COFF 短名和长名；以原前端与目标文件工具重建工具自身，逐步缩小 Node.js 构建依赖。
