@@ -87,12 +87,16 @@ function mapPrograms(items, fn) {
   });
 }
 
-function convert(groups, size) {
+function seedCodec(input) {
+  return batch(codecSource(), input).rows;
+}
+
+function convert(groups, size, runCodec) {
   const expected = size === 2 ? WIDTH : 2;
   const padding = Array(WIDTH - size).fill(0);
   const requests = groups.flatMap((group, p) => group.map((record, i) =>
     [...record, ...padding, size, p * MAX_OPS + i]));
-  const { rows } = batch(codecSource(), JSON.stringify(requests));
+  const rows = runCodec(JSON.stringify(requests));
   if (rows.length !== requests.length) throw new Error('IR codec: wrong row count');
   let cursor = 0;
   return mapPrograms(groups, (group, p) => group.map(([id], i) => {
@@ -113,22 +117,22 @@ function convert(groups, size) {
   }));
 }
 
-function packMany(sources) {
+function encodeMany(sources, runCodec) {
   const groups = mapPrograms(sources, source => toRecords(parse(source)));
-  return mapPrograms(convert(groups, 2), (group, p) => {
+  return mapPrograms(convert(groups, 2, runCodec), (group, p) => {
     const bytes = frame(Buffer.from(group.flat()));
     if (!bytes.equals(packIR(sources[p]))) throw new Error('native IR differs from host');
     return bytes;
   });
 }
 
-function decodeMany(frames) {
+function decodeMany(frames, runCodec) {
   const reference = mapPrograms(frames, decodeIR);
   const inputs = reference.map((group, p) => group.map((_, i) => {
     const start = HEADER + i * WIDTH;
     return [...frames[p].subarray(start, start + WIDTH)];
   }));
-  return mapPrograms(convert(inputs, WIDTH), (records, p) => {
+  return mapPrograms(convert(inputs, WIDTH, runCodec), (records, p) => {
     for (const [i, [id, value]] of records.entries()) {
       if (id !== reference[p][i][0] || value !== reference[p][i][1]) {
         throw Object.assign(new Error(`row ${i + 1}: decoded IR differs from host`), { row: i + 1 });
@@ -138,8 +142,16 @@ function decodeMany(frames) {
   });
 }
 
+function roundTripRecords(sources, runCodec) {
+  return decodeMany(encodeMany(sources, runCodec), runCodec);
+}
+
+function packMany(sources) {
+  return encodeMany(sources, seedCodec);
+}
+
 function unpackMany(frames) {
-  const groups = decodeMany(frames);
+  const groups = decodeMany(frames, seedCodec);
   return inspectGroups(groups).map((result, p) => ({
     ...result, version: VERSION, bytes: frames[p].length, records: groups[p],
   }));
@@ -180,5 +192,5 @@ function unpackStream(bytes) {
 
 module.exports = {
   packIR, decodeIR, unpackIR, packNative, unpackNative, packMany, unpackMany,
-  packStream, unpackStream, MAX_IR_BYTES, MAX_BATCH_BYTES,
+  packStream, unpackStream, codecSource, roundTripRecords, MAX_IR_BYTES, MAX_BATCH_BYTES,
 };

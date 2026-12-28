@@ -92,7 +92,9 @@ async function main() {
     console.log(JSON.stringify(inspect(await readSource())));
     return;
   }
-  const rebuilders = { rebuild: 'rebuild', 'rebuild-layout': 'rebuildLayout', 'rebuild-checked': 'rebuildChecked' };
+  const rebuilders = {
+    rebuild: 'rebuild', 'rebuild-layout': 'rebuildLayout', 'rebuild-checked': 'rebuildChecked', 'rebuild-ir': 'rebuildIR',
+  };
   if (args.length === 1 && (action === 'batch' || Object.hasOwn(rebuilders, action))) {
     const runRows = action === 'batch' ? require('./batch.cjs').batch : require('./rebuild.cjs')[rebuilders[action]];
     console.log(JSON.stringify(runRows(await readSource(), args[0])));
@@ -100,7 +102,7 @@ async function main() {
   }
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
     throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | ' +
-      'rebuild JSON_ROWS | rebuild-layout JSON_ROWS | rebuild-checked JSON_ROWS < source.aion; ' +
+      'rebuild JSON_ROWS | rebuild-layout JSON_ROWS | rebuild-checked JSON_ROWS | rebuild-ir JSON_ROWS < source.aion; ' +
       'node aion.cjs layouts | records | record-layouts < input.json; ' +
       'node aion.cjs pack-ir < source.aion > program.aionir; node aion.cjs unpack-ir < program.aionir; ' +
       'node aion.cjs pack-ir --batch < sources.json | node aion.cjs unpack-ir --batch');

@@ -1,7 +1,7 @@
 'use strict';
 
 const { buildBatch, rebuildBatch } = require('./seed.cjs');
-const { candidates, placedCandidates, checkedCandidates, kernel, kernels, layoutKernels } = require('./audit.cjs');
+const { candidates, placedCandidates, checkedCandidates, irCandidates, kernel, kernels, layoutKernels } = require('./audit.cjs');
 const { MAX_PROGRAMS } = require('./layout.cjs');
 const { pack, withVerified } = require('./batch.cjs');
 
@@ -79,4 +79,9 @@ function rebuildChecked(source, text) {
   return { ...chain(source, text, components, compile), components };
 }
 
-module.exports = { rebuild, rebuildLayout, rebuildChecked };
+function rebuildIR(source, text) {
+  const components = [...kernels, ...layoutKernels, 'validate', 'codec'];
+  return { ...chain(source, text, components, irCandidates), components };
+}
+
+module.exports = { rebuild, rebuildLayout, rebuildChecked, rebuildIR };

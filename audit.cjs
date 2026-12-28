@@ -12,6 +12,7 @@ const kernels = Object.freeze(['imm', 'slot', 'flow']);
 const layoutKernels = Object.freeze(['width', 'scan', 'fixup']);
 
 function kernel(name) {
+  if (name === 'codec') return require('./ir.cjs').codecSource();
   if (name === 'validate') return validatorSource();
   const layout = layoutKernels.includes(name);
   if (!layout && !kernels.includes(name)) throw new Error('unknown encoder');
@@ -128,10 +129,20 @@ function placedCandidates(sources, runRows) {
   return placeAndEncode(prepare(sources), runRows);
 }
 
-function checkedCandidates(sources, runRows, readRecords) {
-  const records = readRecords ? sources.map(readRecords) : parseSources(sources).map(toRecords);
+function encodeRecords(records, runRows) {
   const programs = validateGroups(records, input => runRows('validate', input));
   return placeAndEncode(programs.map(withReturn), runRows).outputs;
+}
+
+function checkedCandidates(sources, runRows, readRecords) {
+  const records = readRecords ? sources.map(readRecords) : parseSources(sources).map(toRecords);
+  return encodeRecords(records, runRows);
+}
+
+function irCandidates(sources, runRows) {
+  const { roundTripRecords } = require('./ir.cjs');
+  const records = roundTripRecords(sources, input => runRows('codec', input));
+  return encodeRecords(records, runRows);
 }
 
 function recordLayouts(text) {
@@ -163,6 +174,6 @@ function layout(source) {
 }
 
 module.exports = {
-  audit, layout, layouts, recordLayouts, candidate, candidates, placedCandidates, checkedCandidates,
+  audit, layout, layouts, recordLayouts, candidate, candidates, placedCandidates, checkedCandidates, irCandidates,
   kernel, kernels, layoutKernels,
 };
