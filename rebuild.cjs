@@ -1,25 +1,44 @@
 'use strict';
 
 const { buildBatch, rebuildBatch } = require('./seed.cjs');
-const { candidates, kernel, kernels } = require('./audit.cjs');
+const { candidates, placedCandidates, kernel, kernels, layoutKernels } = require('./audit.cjs');
+const { MAX_PROGRAMS } = require('./layout.cjs');
 const { pack, withVerified } = require('./batch.cjs');
 
-function rebuild(source, text) {
+function chain(source, text, useLayout) {
   pack(text);
   const target = buildBatch(source);
-  const sources = kernels.map(kernel);
+  const names = useLayout ? [...kernels, ...layoutKernels] : kernels;
+  const sources = names.map(kernel);
   const first = sources.map(s => buildBatch(s).image);
   const stages = [];
 
   function encode(images, programs) {
     const launches = [];
-    const outputs = candidates(programs, (name, input) => {
-      const i = kernels.indexOf(name);
-      const rows = withVerified(sources[i], images[i], run => run(input));
+    const runners = new Map();
+    function runRows(name, input) {
+      const rows = runners.get(name)(input);
       launches.push({ name, rows: rows.length });
       return rows;
-    });
-    const rebuilt = outputs.map(({ code }, i) => rebuildBatch(programs[i], code));
+    }
+
+    // Keep only this generation's verified files alive while both groups are processed.
+    function withGeneration(i) {
+      if (i < names.length) {
+        return withVerified(sources[i], images[i], run => {
+          runners.set(names[i], run);
+          return withGeneration(i + 1);
+        });
+      }
+      const rebuilt = [];
+      for (let start = 0; start < programs.length; start += MAX_PROGRAMS) {
+        const group = programs.slice(start, start + MAX_PROGRAMS);
+        const outputs = useLayout ? placedCandidates(group, runRows).outputs : candidates(group, runRows);
+        for (const [index, { code }] of outputs.entries()) rebuilt.push(rebuildBatch(group[index], code));
+      }
+      return rebuilt;
+    }
+    const rebuilt = withGeneration(0);
     stages.push({ generation: stages.length + 1, launches, imageBytes: rebuilt.map(image => image.length) });
     return rebuilt;
   }
@@ -28,7 +47,7 @@ function rebuild(source, text) {
   for (let generation = 2; generation <= 3; ++generation) {
     const next = encode(current, sources);
     for (const [i, image] of next.entries()) {
-      if (!first[i].equals(image)) throw new Error(`generation ${generation}: ${kernels[i]} image mismatch`);
+      if (!first[i].equals(image)) throw new Error(`generation ${generation}: ${names[i]} image mismatch`);
     }
     current = next;
   }
@@ -38,4 +57,12 @@ function rebuild(source, text) {
   return { ok: true, instructions: target.instructions, stepBytes: target.stepBytes, stages, rows };
 }
 
-module.exports = { rebuild };
+function rebuild(source, text) {
+  return chain(source, text, false);
+}
+
+function rebuildLayout(source, text) {
+  return { ...chain(source, text, true), components: [...kernels, ...layoutKernels] };
+}
+
+module.exports = { rebuild, rebuildLayout };

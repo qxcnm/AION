@@ -81,8 +81,14 @@
 - `node aion.cjs layout < ball.aion`：`offsets`、`widths` 为逐条字节起点和长度，含末尾返回。`branches` 中 `instruction`、`target` 从 1 起按展开后指令计，`bytes` 从分支末尾算。`layout-width.aion` 按操作编号求宽度；`layout-scan.aion` 两轮前缀和（8 条一组，再累加组长）；`layout-fixup.aion` 求起止位置和位移。返回不占 64 个扫描槽。宿主解析、分组、选取目标边界，逐项对照 v7，再用原生宽度与跳距驱动候选编码并比对种子函数。`audit/rebuild` 保留 v7 布局作为基线。
 - 验收覆盖 8 个组边界、3/682 字节位移、62 个分支共用返回点、嵌套、错误注入、三个布局程序自身和小球 272 字节。本机 Node `execFileSync` 交替调用小球 CLI 各 3 次，含启动和结果解析的中位耗时 `audit` 747 ms、`layout` 1103 ms；新路径额外启动 4 个进程。
 
-## 当前：AION v9 / 跨程序布局与编码合批
+## AION v9 / 跨程序布局与编码合批（`42b43db`）
 
 - Git Bash：`node aion.cjs layouts <<< '["set 0","set 1\nadd 2"]'`。标准输入为 1..3 个源码字符串的 JSON 数组，外层限 4096 字节，每个程序仍限 1024 字节、64 行、展开 64 条。按输入顺序返回 `programs`，任一源程序非法，整批在启动前拒绝。`program`、`line`、`row` 从 1 起。`measureMany` 逐阶段合批后切回各自结果，分程序处理扫描、前向跳转和返回边界；最多 195 条布局记录、24 个扫描块。
-- `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs` 通过。含满载、换序、重复、跨程序越界和第二程序布局故障拦截。v0 五个及 v2 窗口 EXE 与历史一致。
-- 三个编码器（imm/slot/flow）逐个 `layout` 与一次 `layouts` 完整结果一致，原生启动 21→7 次。本机 `execFileSync` 交替 3 轮，含 CLI 启动及 JSON 解析的中位数 3341→1118 ms。下一步：在保留 v7 基线和篡改拒绝的前提下，把布局与编码组件分两组合批接入三代重建。
+- 三个编码器（imm/slot/flow）逐个 `layout` 与一次 `layouts` 完整结果一致，原生启动 21→7 次。本机 `execFileSync` 交替 3 轮，含 CLI 启动及 JSON 解析的中位数 3341→1118 ms。验收含满载、换序、重复、跨程序越界和第二程序布局故障拦截。
+
+## 当前：AION v10 / 六组件受校验重建
+
+- `node aion.cjs rebuild-layout '[[360,180,5,4],[585,360,5,4],[720,0,5,4,6,0,4294967295]]' < ball.aion`。按 `components` 顺序分别重建编码和布局两组，每组只使用当前代已校验的组件。前两代依次生成下一代，第三代生成目标批处理 EXE。Node.js 仍负责种子、源码解析与展开、目标索引、批次与进程调度、拼接、PE 封装和逐项复核；`rebuild` 作为 v7 对照。
+- 三代每代 6 个 EXE（4×2048、2×1536 字节）逐字节相同。同一代复用文件，启动前逐次检查。小球实测 35 次组件调用和 1 次目标启动，返回 184、356、4；翻转宽度、前缀和、跳距、编码及复用时磁盘内容共 8 个故障均被拦截。最长跳距 682 字节在受限 PATH 下通过。原生重建覆盖更多步骤有成本：上述小球输入交替计时 3 轮，CLI 中位 `rebuild` 1416 ms、`rebuild-layout` 3772 ms。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs` 通过，v0 五个及 v2 窗口 EXE 与历史一致。
+- 下一步：试用 AION 验证展开后的数字指令记录并计算目标索引，与宿主解析器独立比对，覆盖首行、非法操作、越界槽、移位和分支。先以数据实验，保留重建路径和独立门槛。

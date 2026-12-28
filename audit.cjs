@@ -15,9 +15,10 @@ const forms = {
 };
 
 const kernels = Object.freeze(['imm', 'slot', 'flow']);
+const layoutKernels = Object.freeze(['width', 'scan', 'fixup']);
 
 function kernel(name) {
-  const layout = ['width', 'scan', 'fixup'].includes(name);
+  const layout = layoutKernels.includes(name);
   if (!layout && !kernels.includes(name)) throw new Error('unknown encoder');
   const file = path.join(__dirname, `${layout ? 'layout' : 'encode'}-${name}.aion`);
   const stat = fs.lstatSync(file);
@@ -111,10 +112,15 @@ function audit(source, place) {
   return compare(source, candidates([source], seedRows, place)[0]);
 }
 
-function layouts(sources) {
+function placedCandidates(sources, runRows) {
   const prepared = prepare(sources);
-  const measured = measureMany(prepared, (name, inputs) => seedRows(name, JSON.stringify(inputs)));
-  const outputs = encode(prepared, seedRows, measured);
+  const measured = measureMany(prepared, (name, inputs) => runRows(name, JSON.stringify(inputs)));
+  const outputs = encode(prepared, runRows, measured);
+  return { prepared, measured, outputs };
+}
+
+function layouts(sources) {
+  const { prepared, measured, outputs } = placedCandidates(sources, seedRows);
   return outputs.map((output, index) => {
     const result = compare(sources[index], output);
     const { targets } = prepared[index];
@@ -132,4 +138,4 @@ function layout(source) {
   return layouts([source])[0];
 }
 
-module.exports = { audit, layout, layouts, candidate, candidates, kernel, kernels };
+module.exports = { audit, layout, layouts, candidate, candidates, placedCandidates, kernel, kernels, layoutKernels };
