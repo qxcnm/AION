@@ -5,8 +5,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { build } = require('./build-check.cjs');
-const { inspect, expectedObject } = require('./verify-check.cjs');
-const { packIR } = require('./ir.cjs');
+const { inspect, expectedObject, checkImage } = require('./verify-check.cjs');
+const { packIR, unpackIR } = require('./ir.cjs');
+const { compileStep } = require('./seed.cjs');
+const { layouts } = require('./audit.cjs');
 
 const components = {
   'ir-codec': 'codec', 'validate-record': 'validate',
@@ -15,8 +17,12 @@ const components = {
   'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
 };
 const names = Object.keys(components);
-const tools = ['aion-pack.exe', 'aion-object.exe'];
-const sources = ['native-build.sh', 'build-tools.sh', 'check-ir.c', 'flat-source.h', 'step-coff.h',
+const recipes = {
+  pack: ['PACK'], check: [], layout: ['LAYOUT'], encode: ['LAYOUT', 'ENCODE'],
+  compile: ['LAYOUT', 'ENCODE', 'COMPILE'], object: ['LAYOUT', 'ENCODE', 'COMPILE', 'OBJECT'],
+};
+const tools = Object.keys(recipes).map(mode => `aion-${mode}.exe`);
+const sources = ['native-build.sh', 'build-tools.sh', 'check-ir.c', 'flat-source.h', 'integer-pe.h', 'step-coff.h',
   ...names.map(name => `${name}.aion`)];
 const files = [...names.map(name => `${name}.obj`), ...tools];
 const fixture = name => fs.readFileSync(path.join(__dirname, name + '.aion'), 'latin1');
@@ -33,10 +39,13 @@ function reference() {
       const object = expectedObject(fixture(name), 'aion_' + components[name]);
       fs.writeFileSync(path.join(cwd, name + '.obj'), object, { flag: 'wx' });
     }
-    for (const tool of tools) {
-      const front = tool === 'aion-pack.exe';
-      const selected = names.filter(name => name === 'ir-codec' || name === 'validate-record' || name.startsWith('parse-') === front);
-      const defs = front ? ['-DAION_PACK'] : ['-DAION_LAYOUT', '-DAION_ENCODE', '-DAION_COMPILE', '-DAION_OBJECT'];
+    for (const [mode, features] of Object.entries(recipes)) {
+      const tool = `aion-${mode}.exe`;
+      const selected = names.filter(name => name === 'ir-codec' || name === 'validate-record' ||
+        (name.startsWith('parse-') && features.includes('PACK')) ||
+        (name.startsWith('layout-') && features.includes('LAYOUT')) ||
+        (name.startsWith('encode-') && features.includes('ENCODE')));
+      const defs = features.map(feature => `-DAION_${feature}`);
       execFileSync('gcc', ['-std=c11', '-m64', '-Os', '-Wall', '-Wextra', '-Werror', '-Wl,--no-insert-timestamp',
         '-nostdlib', '-Wl,--entry=start', '-s', ...defs, '-o', tool, path.join(__dirname, 'check-ir.c'),
         ...selected.map(name => name + '.obj'), '-lkernel32'], {
@@ -57,7 +66,7 @@ function compare(dir, expected) {
   }
 }
 
-function rebuild(cwd, seed, status = 0) {
+function rebuild(cwd, seed, status = 0, diagnostic) {
   const command = `set -euo pipefail
 compiler=$(command -v gcc)
 export PATH="$(dirname "$compiler"):/usr/bin:$(cygpath -u "$WINROOT")/System32"
@@ -71,12 +80,69 @@ exec bash build-tools.sh "$1"`;
   assert.equal(child.status, status, child.stderr);
   if (status) {
     assert.equal(child.stdout, '');
-    assert.match(child.stderr, /expected slot/);
+    assert.match(child.stderr, diagnostic);
+    assert.equal(fs.readdirSync(cwd).some(name => name.startsWith('aion-run-')), false);
     return;
   }
   const name = child.stdout.trim();
   assert.match(name, /^aion-run-[a-zA-Z0-9]{6}$/);
   return path.join(cwd, name);
+}
+
+function checkSuite(dir) {
+  const options = { cwd: dir, windowsHide: true, timeout: 8000, killSignal: 'SIGKILL', maxBuffer: 8192,
+    env: { SystemRoot: process.env.SystemRoot, PATH: path.join(process.env.SystemRoot, 'System32') } };
+  function run(mode, input, status = 0) {
+    const p = spawnSync(path.join(dir, `aion-${mode}.exe`), [], { ...options, input });
+    if (p.error) throw p.error;
+    const binary = ['pack', 'compile', 'object'].includes(mode);
+    assert.equal(p.status, status, `${mode}: ${p.stderr}`);
+    assert.equal((binary && status ? p.stdout : p.stderr).length, 0);
+    if (binary && !status) return p.stdout;
+    const reply = JSON.parse(binary ? p.stderr : p.stdout);
+    assert.equal(reply.ok, status === 0);
+    if (status) assert.deepEqual(Object.keys(reply).sort(), ['error', 'ok']);
+    return reply;
+  }
+
+  const examples = [...names, 'start', 'ball', 'ball-v2', 'eligible', 'baseline', 'candidate', 'branch', 'nested', 'select-sum'];
+  const exits = new Map([['baseline', 32], ['candidate', 22], ['branch', 28], ['nested', 25], ['select-sum', 16]]);
+  for (let start = 0; start < examples.length; start += 3) {
+    const group = examples.slice(start, start + 3);
+    const reports = layouts(group.map(fixture));
+    for (const [index, name] of group.entries()) {
+      const source = fixture(name);
+      const ir = run('pack', source);
+      assert.deepEqual(ir, packIR(source));
+      assert.deepEqual(run('check', ir), unpackIR(ir));
+      const { matched, ...layout } = reports[index];
+      assert.equal(matched, true);
+      assert.deepEqual(run('layout', ir), layout);
+      assert.deepEqual(run('encode', ir), { ...layout, codeHex: compileStep(source).toString('hex') });
+      assert.deepEqual(run('object', ir), expectedObject(source));
+      const image = run('compile', ir);
+      checkImage(source, image);
+      if (!exits.has(name)) continue;
+      const sample = path.join(dir, 'sample.exe');
+      fs.writeFileSync(sample, image, { flag: 'wx' });
+      try {
+        checkImage(source, fs.readFileSync(sample));
+        const p = spawnSync(sample, [], { ...options, stdio: 'ignore', timeout: 2000 });
+        if (p.error) throw p.error;
+        assert.equal(p.signal, null);
+        assert.equal(p.status, exits.get(name), name);
+      } finally {
+        fs.unlinkSync(sample);
+      }
+    }
+  }
+  const damaged = packIR(fixture('ball'));
+  damaged[7] ^= 1;
+  for (const mode of ['check', 'layout', 'encode', 'object', 'compile']) {
+    assert.match(run(mode, damaged, 2).error, /checksum/);
+  }
+  assert.match(run('pack', '', 2).error, /1\.\.64/);
+  console.log(`PASS generation 3: 6 tools x ${examples.length} sources, ${exits.size} verified runs and 6 clean failures`);
 }
 
 function verify() {
@@ -93,10 +159,16 @@ function verify() {
     }
     const first = path.join(dir, 'ir-codec.aion');
     fs.writeFileSync(first, 'set 1\nload 8');
-    rebuild(dir, '.', 2);
-    assert.equal(fs.readdirSync(dir).some(name => name.startsWith('aion-run-')), false);
+    rebuild(dir, '.', 2, /expected slot/);
     fs.copyFileSync(path.join(__dirname, 'ir-codec.aion'), first);
-    console.log('PASS invalid source stops native build and cleans staging');
+    const header = path.join(dir, 'step-coff.h');
+    const clean = fs.readFileSync(header, 'utf8');
+    const entry = 'static void emit_program(uint32_t count) {';
+    assert.ok(clean.includes(entry));
+    fs.writeFileSync(header, clean.replace(entry, entry + '\n    extern void missing_object_link(void); missing_object_link();'));
+    rebuild(dir, '.', 1, /undefined reference[^\n]*missing_object_link/);
+    fs.writeFileSync(header, clean);
+    console.log('PASS early source error and final link failure both clean the entire build');
 
     const second = rebuild(dir, '.');
     stages.push(second);
@@ -113,19 +185,8 @@ function verify() {
     const third = rebuild(dir, path.basename(second));
     stages.push(third);
     compare(third, expected);
-    console.log('PASS generation 2 and 3 without Node: 11 COFF objects and both EXEs match independent reference');
-
-    const run = (tool, input) => execFileSync(path.join(third, tool), [], {
-      input, cwd: third, windowsHide: true, timeout: 8000, maxBuffer: 1024,
-      env: { SystemRoot: process.env.SystemRoot, PATH: path.join(process.env.SystemRoot, 'System32') },
-    });
-    for (const name of [...names, 'start', 'ball']) {
-      const source = fixture(name);
-      const ir = run(tools[0], source);
-      assert.deepEqual(ir, packIR(source));
-      assert.deepEqual(run(tools[1], ir), expectedObject(source));
-    }
-    console.log('PASS generation 3: all 11 component sources and both ball functions');
+    console.log('PASS generation 2 and 3 without Node: 11 COFF objects and all 6 EXEs match independent reference');
+    checkSuite(third);
   } finally {
     for (const stage of stages) remove(stage, files);
     remove(dir, [...tools, ...sources]);
