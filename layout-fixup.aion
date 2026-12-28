@@ -1,0 +1,13 @@
+set 0
+plus 0
+plus 1
+store 6
+plus 2
+store 7
+load 5
+ifnz
+  load 7
+  mul 4294967295
+  plus 3
+  plus 4
+end

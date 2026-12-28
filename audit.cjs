@@ -16,8 +16,9 @@ const forms = {
 const kernels = Object.freeze(['imm', 'slot', 'flow']);
 
 function kernel(name) {
-  if (!kernels.includes(name)) throw new Error('unknown encoder');
-  const file = path.join(__dirname, `encode-${name}.aion`);
+  const layout = ['width', 'scan', 'fixup'].includes(name);
+  if (!layout && !kernels.includes(name)) throw new Error('unknown encoder');
+  const file = path.join(__dirname, `${layout ? 'layout' : 'encode'}-${name}.aion`);
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error(`invalid encoder: ${name}`);
   return fs.readFileSync(file, 'latin1');
@@ -27,26 +28,36 @@ function seedRows(name, text) {
   return batch(kernel(name), text).rows;
 }
 
-function plan(source, groups) {
+function plan(source, groups, place) {
   const program = parse(source);
   program.push({ op: 'ret', value: 0 });
+  const targets = program.map(({ op, value }, i) =>
+    op === 'skipz' || op === 'skipnz' ? i + 1 + value : null);
+  const native = place?.(program.map(({ op }) => forms[op][1]), targets);
+  if (place && native?.length !== program.length) throw new Error('missing layout rows');
   const offsets = [0];
   for (const { op } of program) offsets.push(offsets.at(-1) + forms[op][2]);
   const parts = Array(program.length);
   for (const [index, { op, value }] of program.entries()) {
     const [name, id, width] = forms[op];
-    const operand = op === 'skipz' || op === 'skipnz'
-      ? offsets[index + 1 + value] - offsets[index + 1] : value;
+    const target = targets[index];
+    const delta = target === null ? 0 : offsets[target] - offsets[index + 1];
+    const row = native ? native[index] : { width, delta };
+    if (native && (row.offset !== offsets[index] || row.end !== offsets[index + 1] ||
+        row.width !== width || row.delta !== delta)) {
+      throw new Error(`layout mismatch at instruction ${index + 1}`);
+    }
+    const operand = target === null ? value : row.delta;
     if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push({ parts, index, width, input: [id, operand] });
+    groups.get(name).push({ parts, index, width: row.width, input: [id, operand] });
   }
   return parts;
 }
 
-function candidates(sources, encodeRows) {
+function candidates(sources, encodeRows, place) {
   if (!Array.isArray(sources) || !sources.length || sources.length > 3) throw new RangeError('expected 1..3 programs');
   const groups = new Map();
-  const programs = sources.map(source => plan(source, groups));
+  const programs = sources.map(source => plan(source, groups, place));
   for (const [name, jobs] of groups) {
     const rows = encodeRows(name, JSON.stringify(jobs.map(job => job.input)));
     if (rows.length !== jobs.length) throw new Error(`encoder ${name}: wrong row count`);
@@ -68,11 +79,26 @@ function candidate(source) {
   return candidates([source], seedRows)[0];
 }
 
-function audit(source) {
-  const { instructions, code } = candidate(source);
+function audit(source, place) {
+  const [{ instructions, code }] = candidates([source], seedRows, place);
   const reference = compileStep(source);
   if (!code.equals(reference)) throw new Error('candidate differs from seed');
   return { ok: true, instructions, stepBytes: code.length, matched: true };
 }
 
-module.exports = { audit, candidate, candidates, kernel, kernels };
+function layout(source) {
+  const { measure } = require('./layout.cjs');
+  const offsets = [], widths = [], branches = [];
+  const result = audit(source, (ids, targets) => {
+    const rows = measure(ids, targets, (name, inputs) => seedRows(name, JSON.stringify(inputs)));
+    for (const [i, row] of rows.entries()) {
+      offsets.push(row.offset);
+      widths.push(row.width);
+      if (targets[i] !== null) branches.push({ instruction: i + 1, target: targets[i] + 1, bytes: row.delta });
+    }
+    return rows;
+  });
+  return { ...result, offsets, widths, branches };
+}
+
+module.exports = { audit, layout, candidate, candidates, kernel, kernels };

@@ -43,9 +43,9 @@ function run(image) {
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
-  if (action === 'audit' && args.length === 0) {
-    const { audit } = require('./audit.cjs');
-    console.log(JSON.stringify(audit(await readSource())));
+  if (['audit', 'layout'].includes(action) && args.length === 0) {
+    const inspect = require('./audit.cjs')[action];
+    console.log(JSON.stringify(inspect(await readSource())));
     return;
   }
   if (['batch', 'rebuild'].includes(action) && args.length === 1) {
@@ -54,7 +54,7 @@ async function main() {
     return;
   }
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
-    throw new SyntaxError('usage: node aion.cjs check | audit | run [slot0 ... slot7] | batch JSON_ROWS | rebuild JSON_ROWS < source.aion');
+    throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | rebuild JSON_ROWS < source.aion');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {

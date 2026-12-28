@@ -1,0 +1,12 @@
+set 0
+store 1
+each 1 3 5,5 0 6,6 3 3,10 0 11,11 1 8,13 0 1
+  load 0
+  sub $0
+  gt $1
+  ifz
+    add $2
+    store 1
+  end
+end
+load 1

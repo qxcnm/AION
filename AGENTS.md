@@ -70,9 +70,14 @@
 - `audit.cjs` 按 `forms` 把 12 种指令及内部返回分给 `encode-imm.aion`、`encode-slot.aion`、`encode-flow.aion`。槽 0/1 为操作编号及操作数（分支为正向字节位移，3..682，目标边界由宿主保证）；槽 2..4 为小端编码，槽 5 及返回值为长度，非法请求输出长度与数据均为零。三个函数分别复现自身 216、273、229 字节；小球 272、筛选器 159 字节一致。
 - 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs`。编码验收含 4 个手写向量、GNU `as`/`objcopy` 独立的 224 字节全指令样本、45 次右移和 16 组非法编码请求。v0 五个 EXE 与 v2 窗口逐字节复现，4096 帧与实际窗口通过。
 
-## 当前：AION v7 / 三代受校验重建
+## AION v7 / 三代受校验重建（`d486a1d`）
 
-- Git Bash：`node aion.cjs rebuild '[[360,180,5,4],[585,360,5,4]]' < ball.aion`。参数和结果沿用 `batch`，另有 `stages` 记录每代编码器调用及其生成的 EXE 大小。`audit` 仍只比较数据。全量验收在 v6 的五条命令后追加 `node verify-rebuild.cjs`。
+- Git Bash：`node aion.cjs rebuild '[[360,180,5,4],[585,360,5,4]]' < ball.aion`。参数和结果沿用 `batch`，另有 `stages` 记录每代编码器调用及其生成的 EXE 大小。`audit` 仍只比较数据。
 - `rebuild.cjs` 由种子构建第一代，合并三个源程序的编码任务，分支仍按各自指令边界计算。第一代生成第二代，第二代生成第三代，第三代生成输入程序的批处理 EXE 并执行。函数先与 `compileStep` 比对；`withVerified` 写出前及启动前分别与种子整份 EXE 比对，每进程限时 2 秒。Node.js 负责 v6 所列环节及每代的独立复核，仍依赖种子。
-- 实测第二、三代各三个 EXE 均为 2048 字节，与第一代逐字节相同。小球任务验证实际 9 次编码器启动、1 次目标启动及全槽结果。分别翻转三代输出的一位，均阻止后续启动；另验截断、错配、头部/代码/填充修改及落盘后修改。筛选器受限 PATH 下返回 2、7、0。六组验收通过。
-- 下一步：尝试用 AION 计算指令布局和前向跳距，先作独立对照，覆盖跨组、嵌套、最短与最长跳转；保留现有种子比对和篡改拒绝。
+- 实测第二、三代各三个 EXE 均为 2048 字节，与第一代逐字节相同。小球任务验证实际 9 次编码器启动、1 次目标启动及全槽结果。分别翻转三代输出的一位，均阻止后续启动；另验截断、错配、头部/代码/填充修改及落盘后修改。筛选器受限 PATH 下返回 2、7、0。
+
+## 当前：AION v8 / 原生布局对照
+
+- `node aion.cjs layout < ball.aion`：`offsets`、`widths` 为逐条字节起点和长度，含末尾返回。`branches` 中 `instruction`、`target` 从 1 起按展开后指令计，`bytes` 从分支末尾算。`layout-width.aion` 按操作编号求宽度；`layout-scan.aion` 两轮前缀和（8 条一组，再累加组长）；`layout-fixup.aion` 求起止位置和位移。返回不占 64 个扫描槽。宿主解析、分组、选取目标边界，逐项对照 v7，再用原生宽度与跳距驱动候选编码并比对种子函数。`audit/rebuild` 保留 v7 布局作为基线。
+- `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs` 全通过。覆盖 8 个组边界、3/682 字节位移、62 个分支共用返回点、嵌套、错误注入、三个布局程序自身和小球 272 字节。v0 五个及 v2 窗口 EXE 与历史一致。
+- 本机 Node `execFileSync` 交替调用小球 CLI 各 3 次，含启动和结果解析的中位耗时 `audit` 747 ms、`layout` 1103 ms；新路径额外启动 4 个进程。下一步试跨程序合批，减少重复启动，验证不同程序边界和跳距隔离，再考虑接入三代重建。
