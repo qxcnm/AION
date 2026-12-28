@@ -54,7 +54,8 @@ function verify() {
     for (const seed of seeds) fs.writeFileSync(path.join(root, seed), expected.get(seed), { flag: 'wx' });
     platform = run(root, ['--prepare-platform']);
     assert.match(platform.pin, /^[a-f0-9]{64}$/);
-    const objects = ['batch', 'check', 'compile', 'encode', 'layout', 'object', 'pack'].map(mode => `${mode}.platform.obj`);
+    const objects = ['batch', 'check', 'compile', 'encode', 'input', 'layout', 'object', 'output', 'pack']
+      .map(mode => `${mode}.platform.obj`);
     assert.deepEqual(fs.readdirSync(platform.dir).sort(), objects);
     const reuse = ['--reuse', platform.name, platform.pin];
     const wrong = (platform.pin[0] === '0' ? '1' : '0') + platform.pin.slice(1);
@@ -78,14 +79,14 @@ function verify() {
     built.push(second.dir);
     compare(second.dir, expected);
     for (const dir of built) assert.deepEqual(fs.readdirSync(dir).sort(), [...expected.keys()].sort());
-    console.log('PASS 2 relink generations, all 21 files match full source build without Node, compiler or assembler on PATH');
+    console.log('PASS 2 relink generations, all 23 files match full source build without Node, compiler or assembler on PATH');
     checkSuite(second.dir);
 
     const direct = run(root, ['--named', second.name, ...reuse]);
     built.push(direct.dir);
     compare(direct.dir, expected);
     assert.deepEqual(fs.readdirSync(direct.dir).sort(), [...expected.keys()].sort());
-    console.log('PASS direct component symbols reproduce all 21 files in the isolated build');
+    console.log('PASS direct component symbols reproduce all 23 files in the isolated build');
 
     const file = path.join(root, 'parse-digit.aion');
     const source = fs.readFileSync(file, 'latin1').trimEnd() + '\nadd 0\n';
@@ -93,9 +94,9 @@ function verify() {
     const updated = run(root, ['--named', direct.name, ...reuse]);
     built.push(updated.dir);
     const changed = [...expected].filter(([name, bytes]) => !fs.readFileSync(path.join(updated.dir, name)).equals(bytes));
-    assert.deepEqual(changed.map(([name]) => name).sort(), ['aion-pack.exe', 'parse-digit.obj']);
+    assert.deepEqual(changed.map(([name]) => name).sort(), ['aion-input.exe', 'aion-pack.exe', 'parse-digit.obj']);
     assert.deepEqual(fs.readFileSync(path.join(updated.dir, 'parse-digit.obj')), expectedObject(source, 'aion_digit'));
-    console.log('PASS changing only parse-digit.aion updates its object and the front end');
+    console.log('PASS changing only parse-digit.aion updates its object, input adapter and front end');
   } finally {
     for (const dir of built) remove(dir, [...expected.keys()]);
     if (platform) remove(platform.dir, fs.readdirSync(platform.dir).filter(f => f.endsWith('.platform.obj')));

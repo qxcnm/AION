@@ -211,10 +211,16 @@
 - 先用 `bash build-tools.sh 旧工具目录名` 过渡；支持 `aion_image` 后用 `bash build-tools.sh --named 工具目录名`。按 v29 重新制备平台层，两代直接命名重建均与独立构造的 13 个对象和 6 个工具逐字节一致。原生 `aion-compile.exe` 9728 字节，含 9 个 AION 函数；首份种子及验收用 Node.js，平台制备用 GCC，复用仍需 Git Bash、binutils 和 MinGW 导入库。
 - `node verify-check.cjs` 链接后实际核对 3520 组（1388 合法、2132 越界），11 处 PE 布局故障均在输出前拦截。`node verify-tools.cjs`、`node verify-platform.cjs` 核验原生管道，六工具各测 22 个程序；20 个 EXE 执行样本含有槽和无槽的 511/512/513 字节边界。`verify-front`、`verify-ball-native`、`verify-rebuild-ir`、`verify-encode`（均 `node 名称.cjs`）通过。
 
-## 当前：AION v33 / 独立原生批处理编译器
+## AION v33 / 独立原生批处理编译器（`360ada7`）
 
 - `node build-check.cjs --batch` 构建 `aion-batch.exe`。从 v32 过渡先用 `bash build-tools.sh 旧工具目录名`，之后用 `bash build-tools.sh --named 工具目录名`。复用时按 v29 重新制备七份平台对象。首份种子和独立验收用 Node.js，平台制备和链接依赖同 v32。已有原生 pack、batch 后，源码到批处理 EXE 只需 Windows x64。Git Bash 在新目录执行 `set -o pipefail; ./aion-pack.exe < ball.aion | ./aion-batch.exe > ball-batch.exe`。编译器只读一份 v1 IR，编译失败诊断走 stderr，退出码同 v21。
 - 产物走 v4 的二进制管道，读到 EOF 后处理 1..256 组，每组 8 个小端 u32，输出为返回值和 8 个新槽。调用方负责超时。对已核验的小球产物用 `{ printf '\x68\x01\0\0\xb4\0\0\0\x05\0\0\0\x04\0\0\0'; printf '\0%.0s' {1..16}; } | timeout 2s ./ball-batch.exe | od -An -tu4 -w36`，得到 `184 365 184 5 4 0 0 0 0`。
 - `layout-batch.aion`（25 条、104 字节）用槽 0 的函数长度算出槽 1..6 的入口长度、代码长度、块数、对齐长度、元数据位置及总长。`batch-pe.h` 固定 v5 的 428 字节管道入口，独立复核后写 PE。只导入 KERNEL32 五个函数；代码 RX、元数据 R、状态 RW。原生批处理编译器 10752 字节。两代直接命名重建各 14 份对象、7 个工具均与参考逐字节一致。
 - `node verify-check.cjs` 核对布局 704 组、1..64 条指令、32 个非法帧和 19 个错误组件；`node verify-tools.cjs`、`node verify-platform.cjs` 各核对七工具 × 23 份源码。批处理 PE 与 v5 逐字节一致，实跑 511/512/513 和 1023/1024/1025 字节代码节、3 组小球、256 组全部状态和 7 种异常输入。`verify-batch`、`verify-front`、`verify-ball-native`、`verify-rebuild-ir`、`verify-encode`（均 `node 名称.cjs`）通过。
-- 下一步：为 AI 提供无需手写二进制的原生批处理管道适配器，把受限十进制状态行与固定宽度字节流互转，以独立预期核对满载、越界及诊断。
+
+## 当前：AION v34 / AI 可直接使用的原生 JSON 管道
+
+- 在同一目录放可信工具和已核验的 v33 小球批处理程序。Git Bash：`set -o pipefail; timeout 7s ./aion-input.exe <<< '[[360,180,5,4],[585,360,5,4]]' | timeout 2s ./ball-batch.exe | timeout 7s ./aion-output.exe`。成功返回 `{"ok":true,"rows":[...]}`，每行有 `result`（此例 184、356）和完整 `state`。检查整条管道退出码；转换器失败输出 JSON 到 stderr。原始二进制结果没有行数头，调用方另核对输入输出行数。
+- 输入 JSON 限 24576 字节、1..256 行，每行 0..8 个十进制 u32，缺项补零。整批验证后才写出；定位字段 `row` 从 1 起、`slot` 从 0 起。输入端（5120 字节）与前端共享 `decimal.h` 和 `parse-digit.aion`，输出端（4608 字节）复用 `ir-codec.aion` 的小端解码；C 负责结构解析、独立复核和 JSON 输出。原生管道无需 Node/GCC。
+- `node build-check.cjs --input`、`--output` 分别构建转换器；`bash build-tools.sh --named 工具目录名` 可直接用 v33 工具。按 v29 重制九份平台对象；恢复静态缓冲区声明顺序后，v33 的 21 个文件均逐字节复现。`node verify-rows.cjs` 覆盖最大输入、28 个非法数组、4 个定位、7 个坏结果流、分段、超时和第二行组件故障。隔离重建的九个工具和十四个对象与独立参考一致；真实管道核对小球和筛选器 256 个返回值、2048 个槽。
+- 下一步：让 AI 用这条管道完成一项新任务，先定独立验收，再用 AION 编写、批量验证和修改，记录用到的语言能力和遇到的限制。

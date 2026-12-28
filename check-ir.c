@@ -5,6 +5,15 @@
 extern uint32_t aion_codec(uint32_t state[8]);
 extern uint32_t aion_validate(uint32_t state[8]);
 
+#if defined(AION_INPUT) || defined(AION_OUTPUT)
+enum { ROW_LIMIT = 256, SLOTS = 8, ROW_BYTES = 36, JSON_LIMIT = 24576 };
+#ifdef AION_INPUT
+static BYTE input[JSON_LIMIT + 1];
+static uint32_t slot_position;
+#else
+static BYTE input[ROW_LIMIT * ROW_BYTES + 1];
+#endif
+#else
 enum { HEADER = 6, WIDTH = 5, CRC = 4, LIMIT = 64, MAX_BYTES = HEADER + WIDTH * LIMIT + CRC };
 #ifdef AION_PACK
 enum { SOURCE_LIMIT = 1024 };
@@ -15,12 +24,19 @@ static BYTE input[NAME_BYTES + MAX_BYTES + 1];
 #else
 static BYTE input[MAX_BYTES + 1];
 #endif
+#endif
+#ifdef AION_OUTPUT
+static char output[ROW_LIMIT * 128 + 32];
+#else
 static char output[8192];
+#endif
 static DWORD used;
+#if !defined(AION_INPUT) && !defined(AION_OUTPUT)
 #ifndef AION_LAYOUT
 static const char names[][7] = {"", "set", "add", "sub", "and", "mul", "load", "store", "plus", "shr", "gt", "skipz", "skipnz"};
 #endif
 static struct { uint32_t id, value, target; } records[LIMIT];
+#endif
 
 static void put(char c) {
     if (used >= sizeof output) ExitProcess(1);
@@ -42,8 +58,10 @@ static void number(uint32_t n) {
 }
 
 static void finish(UINT status) {
-#if defined(AION_COMPILE) || defined(AION_PACK)
+#if defined(AION_COMPILE) || defined(AION_PACK) || defined(AION_INPUT)
     HANDLE out = GetStdHandle(STD_ERROR_HANDLE);
+#elif defined(AION_OUTPUT)
+    HANDLE out = GetStdHandle(status ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
 #else
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
 #endif
@@ -62,7 +80,11 @@ static void finish(UINT status) {
 static uint32_t table_row, table_column;
 #else
 #define LOCATION "row"
+#if defined(AION_INPUT) || defined(AION_OUTPUT)
+#define INPUT_HINT "redirect batch data to stdin"
+#else
 #define INPUT_HINT "redirect an AION IR file to stdin"
+#endif
 #endif
 
 static void fail(UINT status, const char *reason, uint32_t row) {
@@ -81,12 +103,14 @@ static void fail(UINT status, const char *reason, uint32_t row) {
 #ifdef AION_PACK
     if (row && table_row) { text(",\"row\":"); number(table_row); }
     if (row && table_column) { text(",\"column\":"); number(table_column); }
+#elif defined(AION_INPUT)
+    if (row && slot_position) { text(",\"slot\":"); number(slot_position - 1); }
 #endif
     put('}');
     finish(status);
 }
 
-#if defined(AION_PACK) || defined(AION_COMPILE)
+#if defined(AION_PACK) || defined(AION_COMPILE) || defined(AION_INPUT)
 static void emit_binary(const BYTE *bytes, DWORD size) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD type = GetFileType(out);
@@ -129,10 +153,15 @@ static DWORD read_input(void) {
     return size;
 }
 
+#ifndef AION_INPUT
 static uint32_t little32(const BYTE *p) {
     return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+#endif
 
+#if defined(AION_INPUT) || defined(AION_OUTPUT)
+#include "rows.h"
+#else
 static uint32_t frame_crc(DWORD end) {
     uint32_t crc = UINT32_MAX;
     for (DWORD i = 0; i < end; ++i) {
@@ -412,3 +441,4 @@ void start(void) {
     finish(0);
 #endif
 }
+#endif

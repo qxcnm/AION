@@ -9,6 +9,7 @@ const { inspect, expectedObject, checkImage, runPrograms, runBatches } = require
 const { packIR, unpackIR } = require('./ir.cjs');
 const { compileStep, buildBatch } = require('./seed.cjs');
 const { layouts } = require('./audit.cjs');
+const { checkAdapters, checkPipeline } = require('./verify-rows.cjs');
 
 const components = {
   'ir-codec': 'codec', 'validate-record': 'validate',
@@ -21,10 +22,10 @@ const names = Object.keys(components);
 const recipes = {
   pack: ['PACK'], check: [], layout: ['LAYOUT'], encode: ['LAYOUT', 'ENCODE'],
   compile: ['LAYOUT', 'ENCODE', 'COMPILE'], batch: ['LAYOUT', 'ENCODE', 'COMPILE', 'BATCH'],
-  object: ['LAYOUT', 'ENCODE', 'COMPILE', 'OBJECT'],
+  input: ['INPUT'], output: ['OUTPUT'], object: ['LAYOUT', 'ENCODE', 'COMPILE', 'OBJECT'],
 };
 const tools = Object.keys(recipes).map(mode => `aion-${mode}.exe`);
-const sources = ['native-build.sh', 'build-tools.sh', 'check-ir.c', 'flat-source.h',
+const sources = ['native-build.sh', 'build-tools.sh', 'check-ir.c', 'flat-source.h', 'decimal.h', 'rows.h',
   'pe-image.h', 'integer-pe.h', 'batch-pe.h', 'step-coff.h',
   ...names.map(name => `${name}.aion`)];
 const files = [...names.map(name => `${name}.obj`), ...tools];
@@ -45,6 +46,8 @@ function reference() {
     for (const [mode, features] of Object.entries(recipes)) {
       const tool = `aion-${mode}.exe`;
       const selected = names.filter(name => {
+        if (mode === 'input') return name === 'parse-digit';
+        if (mode === 'output') return name === 'ir-codec';
         if (name === 'layout-coff') return mode === 'object';
         if (name === 'layout-image') return mode === 'compile';
         if (name === 'layout-batch') return mode === 'batch';
@@ -154,7 +157,9 @@ function checkSuite(dir) {
     assert.match(run(mode, damaged, 2).error, /checksum/);
   }
   assert.match(run('pack', '', 2).error, /1\.\.64/);
-  console.log(`PASS ${tools.length} tools x ${examples.length} sources, ${exits.size} verified runs and 7 clean failures`);
+  console.log(`PASS 7 compiler tools x ${examples.length} sources, ${exits.size} verified runs and 7 clean failures`);
+  checkAdapters(path.join(dir, 'aion-input.exe'), path.join(dir, 'aion-output.exe'));
+  checkPipeline(dir, source => run('batch', pack(source)));
 }
 
 function verify() {

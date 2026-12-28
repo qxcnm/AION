@@ -4,8 +4,8 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 export LC_ALL=C
 source ./native-build.sh
 
-modes=(pack check layout encode compile batch object)
-platform_sources=(build-tools.sh native-build.sh check-ir.c flat-source.h pe-image.h integer-pe.h batch-pe.h step-coff.h)
+modes=(pack check layout encode compile batch input output object)
+platform_sources=(build-tools.sh native-build.sh check-ir.c flat-source.h decimal.h rows.h pe-image.h integer-pe.h batch-pe.h step-coff.h)
 platform_files=("${modes[@]/%/.platform.obj}")
 common=(ir-codec validate-record)
 front=(parse-digit parse-block parse-cell)
@@ -25,6 +25,8 @@ build_tool() {
     local files=("${common[@]}") defs=()
     case $mode in
         pack) files+=("${front[@]}"); defs=(-DAION_PACK) ;;
+        input) files=(parse-digit); defs=(-DAION_INPUT) ;;
+        output) files=(ir-codec); defs=(-DAION_OUTPUT) ;;
         check) ;;
         layout) files+=("${layout[@]}"); defs=(-DAION_LAYOUT) ;;
         encode|compile|batch|object)
