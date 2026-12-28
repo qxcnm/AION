@@ -53,6 +53,23 @@ function checkAdapters(input, output) {
   console.log(`PASS 24576-byte JSON, 256 maximal rows, ${invalid.length} invalid arrays, 4 locations, 7 invalid result streams`);
 }
 
+function runRows(dir, inputs, expectedImage) {
+  assert.deepEqual(fs.readFileSync(path.join(dir, 'states.exe')), expectedImage);
+  const shell = `set -euo pipefail
+export PATH="/usr/bin:$(cygpath -u "$WINROOT")/System32"
+for tool in node gcc; do if command -v "$tool" >/dev/null; then exit 90; fi; done
+timeout 7s ./aion-input.exe | timeout 2s ./states.exe | timeout 7s ./aion-output.exe`;
+  const p = spawnSync('bash', ['--noprofile', '--norc', '-c', shell], { cwd: dir, input: JSON.stringify(inputs),
+    env: { ...process.env, WINROOT: process.env.SystemRoot }, timeout: 12000, windowsHide: true, killSignal: 'SIGKILL' });
+  if (p.error) throw p.error;
+  assert.equal(p.status, 0, p.stderr.toString());
+  assert.equal(p.stderr.length, 0);
+  const reply = JSON.parse(p.stdout);
+  assert.equal(reply.ok, true);
+  assert.equal(reply.rows.length, inputs.length);
+  return reply;
+}
+
 function checkPipeline(dir, compile) {
   const file = path.join(dir, 'states.exe');
   const cases = [[360, 180, 5, 4], [585, 360, 5, 4], [720, 0, 5, 4, 6, 0, 0xffffffff]];
@@ -73,17 +90,7 @@ function checkPipeline(dir, compile) {
     assert.deepEqual(image, expectedImage);
     fs.writeFileSync(file, image, { flag: 'wx' });
     try {
-      assert.deepEqual(fs.readFileSync(file), expectedImage);
-      const shell = `set -euo pipefail
-export PATH="/usr/bin:$(cygpath -u "$WINROOT")/System32"
-for tool in node gcc; do if command -v "$tool" >/dev/null; then exit 90; fi; done
-timeout 7s ./aion-input.exe | timeout 2s ./states.exe | timeout 7s ./aion-output.exe`;
-      const p = spawnSync('bash', ['--noprofile', '--norc', '-c', shell], { cwd: dir, input: JSON.stringify(inputs),
-        env: { ...process.env, WINROOT: process.env.SystemRoot }, timeout: 12000, windowsHide: true, killSignal: 'SIGKILL' });
-      if (p.error) throw p.error;
-      assert.equal(p.status, 0, p.stderr.toString());
-      assert.equal(p.stderr.length, 0);
-      assert.deepEqual(JSON.parse(p.stdout), { ok: true, rows: expected });
+      assert.deepEqual(runRows(dir, inputs, expectedImage), { ok: true, rows: expected });
     } finally {
       fs.unlinkSync(file);
     }
@@ -134,4 +141,4 @@ async function verify() {
 }
 
 if (require.main === module) verify().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { checkAdapters, checkPipeline };
+module.exports = { checkAdapters, checkPipeline, runRows };
