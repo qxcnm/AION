@@ -51,9 +51,15 @@
 - `eligible.aion` 将三组（指令数、失败数）映射到候选掩码：1..64 条且零失败才置对应位 1/2/4。`verify-ai.cjs` 把实际 baseline、candidate、invalid 的检查结果送入该程序得到 3，独立断言仍负责验收。故障注入：第三个参数行传入槽 8，定位到源码第 3 行、表第 3 行；换成槽 5 后原生结果 5。
 - 全量验收 `node verify.cjs && node verify-ai.cjs && node verify-ball.cjs`。实测旧 15 正例、18 反例、4096 帧和窗口通过，另有 17 个结构/语法反例在两条编译路径拒绝、5 组非法初值拒绝。v0 五个 EXE 和 v2 窗口 EXE 逐字节复现。`ball.aion` 从 62 行缩至 54 行，手写跳距 7→0，展开仍为 62 条/272 字节。实验将两轴计数都改为 8 位回绕，旧版改 4 行、新版加 1 行，展开后同为 64 条且编码一致。仅测这一项修改成本；未测跨模型成功率、工时或用量。
 
-## 当前：AION v4 / 批量原生执行
+## AION v4 / 批量原生执行（`c56aa75`，C 版现作对照）
 
 - Git Bash：`node aion.cjs batch '[[360,180,5,4],[585,360,5,4]]' < ball.aion`。一次编译和启动，返回 `rows`，每组有 `result`（例中 184、356）和全部 8 槽 `state`。输入 JSON 参数最多 24576 字符、1..256 个独立初态，每组 0..8 个十进制 u32，缺省补零。任一组无效整批拒绝。单次只要累加器时用 `run`。
 - `batch.cjs` 复用 `seed.cjs` 编码器及 `native.cjs` 的 MinGW 链接命令。`batch.c` 固定管道接口，单组输入 32 字节，输出 36 字节（结果在前，均为小端 u32），读完整批后执行，原生进程限时 2 秒，仅导入 KERNEL32。跨调用重用同一临时 EXE 可在同步 `withBatch` 回调内完成，回调结束清理。
 - 全量验收 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs`。通过 256 组返回值及 2048 槽独立比对、同一 EXE 的 4 个非法字节流及满载隔离、8 位计数修改实跑（双碰撞 254→0，原版 254→256）。v0 五个和 v2 窗口 EXE 与历史文件逐字节一致，4096 帧和实际窗口通过。
-- 本机端到端对照：`eligible.aion`，第 i 组 `[i,0,64,i%2,65,0]`（i 从 0 开始），Node `execFileSync` 顺序调用命令，含进程启动、编译、链接和 JSON 解析，3 轮交替先后取中位。1 组 `run` 164 ms、`batch` 958 ms；16 组逐个 `run` 3005 ms、单批 985 ms。每次 `batch` 都重新链接，单组代价高。下一步试验去除批处理构建端 GCC 依赖，保持 `batch.c` 独立对照，复测相同协议、边界和耗时。
+- 本机端到端对照：`eligible.aion`，第 i 组 `[i,0,64,i%2,65,0]`（i 从 0 开始），Node `execFileSync` 顺序调用命令，含进程启动、编译、链接和 JSON 解析，3 轮交替先后取中位。1 组 `run` 164 ms、`batch` 958 ms；16 组逐个 `run` 3005 ms、单批 985 ms。每次 `batch` 都重新链接，单组代价高。
+
+## 当前：AION v5 / 直接生成批处理 PE
+
+- `check/run/batch` 现在仅用 Node.js 内置模块构建。`seed.cjs` 的 `buildBatch(source)` 只接受经语法验证的程序，`batch-layout.cjs` 固定管道读写、调用及边界检查。代码 RX、导入表和栈展开信息 R、缓冲区 RW。仅从 KERNEL32 导入 GetStdHandle、GetFileType、ReadFile、GetLastError、WriteFile。状态和命令见 v4；GCC 仍用于原生窗口和独立 C 对照。尚未自举。
+- 沿用 v4 全量验收。`verify-batch.cjs` 在找不到 GCC 的 PATH 中运行 CLI，含 256 组和全部槽。另用 GCC 编译 `batch.c` 作参考，3 种程序 × 11 个管道条件，退出码和输出逐字节一致，覆盖非管道、空、截断、满载、超量。新 EXE 分别 1536/2048/2560 字节。历史 v0 五个和 v2 窗口 EXE 逐字节复现，4096 帧与窗口通过。
+- 系统耗时跨轮波动明显，本机同一时段取 `c56aa75` 的 v4 与 v5 交替运行 `batch`（沿用 v4 输入，3 轮中位）：1 组 2925→436 ms；16 组 2767→434 ms。含编译、启动和输出解析。下一步用 AION 自身实现最小指令编码子集，输出先作为数据与独立预期及种子逐字节比对，拒绝非法状态，保留独立验收。

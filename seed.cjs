@@ -11,19 +11,19 @@ const opcodes = {
   gt: [0x3d], // cmp eax, imm32
 };
 
-// Windows x64 PE32+，单个只读可执行节。代码无绝对地址、无外部调用。
 const FILE_ALIGN = 0x200;
 const PAGE = 0x1000;
-function executable(code) {
-  if (code.length > 2 * FILE_ALIGN) throw new RangeError('code exceeds two file blocks');
+function executable(code, extra) {
+  if (code.length > (extra ? PAGE : 2 * FILE_ALIGN)) throw new RangeError('code exceeds section limit');
   const rawSize = Math.ceil(code.length / FILE_ALIGN) * FILE_ALIGN;
-  const image = Buffer.alloc(FILE_ALIGN + rawSize);
+  const dataSize = extra ? FILE_ALIGN : 0;
+  const image = Buffer.alloc(FILE_ALIGN + rawSize + dataSize);
   const pe = 0x80;
   image.write('MZ');
   image.writeUInt32LE(pe, 0x3c);
   image.write('PE\0\0', pe);
   image.writeUInt16LE(0x8664, pe + 4); // AMD64
-  image.writeUInt16LE(1, pe + 6);
+  image.writeUInt16LE(extra ? 3 : 1, pe + 6);
   image.writeUInt16LE(0xf0, pe + 20);
   image.writeUInt16LE(0x22, pe + 22); // executable, large address aware
 
@@ -37,7 +37,8 @@ function executable(code) {
   image.writeUInt32LE(FILE_ALIGN, opt + 36);
   image.writeUInt16LE(6, opt + 40); // OS version
   image.writeUInt16LE(6, opt + 48); // subsystem version
-  image.writeUInt32LE(2 * PAGE, opt + 56);
+  const pages = extra ? 3 + Math.ceil(extra.bss / PAGE) : 2;
+  image.writeUInt32LE(pages * PAGE, opt + 56);
   image.writeUInt32LE(FILE_ALIGN, opt + 60);
   image.writeUInt16LE(3, opt + 68);      // Windows console
   image.writeUInt16LE(0x160, opt + 70);  // high entropy VA, dynamic base, NX
@@ -45,16 +46,31 @@ function executable(code) {
     image.writeBigUInt64LE(0x100000n, opt + offset);
     image.writeBigUInt64LE(0x1000n, opt + offset + 8);
   }
-  image.writeUInt32LE(16, opt + 108); // 16 个空数据目录，包括导入表
+  image.writeUInt32LE(16, opt + 108);
 
-  const section = opt + 0xf0;
-  image.write('.text', section);
-  image.writeUInt32LE(code.length, section + 8);
-  image.writeUInt32LE(PAGE, section + 12);
-  image.writeUInt32LE(rawSize, section + 16);
-  image.writeUInt32LE(FILE_ALIGN, section + 20);
-  image.writeUInt32LE(0x60000020, section + 36); // code, read, execute
+  function section(index, name, length, size, offset, flags) {
+    const at = opt + 0xf0 + index * 40;
+    image.write(name, at);
+    image.writeUInt32LE(length, at + 8);
+    image.writeUInt32LE((index + 1) * PAGE, at + 12);
+    image.writeUInt32LE(size, at + 16);
+    image.writeUInt32LE(offset, at + 20);
+    image.writeUInt32LE(flags, at + 36);
+  }
+  section(0, '.text', code.length, rawSize, FILE_ALIGN, 0x60000020);
   code.copy(image, FILE_ALIGN);
+  if (extra) {
+    if (extra.data.length > dataSize) throw new RangeError('metadata exceeds one file block');
+    image.writeUInt32LE(dataSize, opt + 8);
+    image.writeUInt32LE(Math.ceil(extra.bss / FILE_ALIGN) * FILE_ALIGN, opt + 12);
+    for (const [index, offset, length] of extra.directories) {
+      image.writeUInt32LE(2 * PAGE + offset, opt + 112 + index * 8);
+      image.writeUInt32LE(length, opt + 116 + index * 8);
+    }
+    section(1, '.rdata', extra.data.length, dataSize, FILE_ALIGN + rawSize, 0x40000040);
+    section(2, '.bss', extra.bss, 0, 0, 0xc0000080);
+    extra.data.copy(image, FILE_ALIGN + rawSize);
+  }
   return image;
 }
 
@@ -130,4 +146,11 @@ function compile(source, state) {
   return build(source, state).image;
 }
 
-module.exports = { compile, compileStep, prepareStep, build, MAX_BYTES };
+function buildBatch(source) {
+  const { batchLayout } = require('./batch-layout.cjs');
+  const { program, code } = prepareStep(source);
+  const layout = batchLayout(code);
+  return { instructions: program.length, stepBytes: code.length, image: executable(layout.code, layout.extra) };
+}
+
+module.exports = { compile, compileStep, prepareStep, build, buildBatch, MAX_BYTES };

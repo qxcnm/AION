@@ -5,10 +5,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { batch, withBatch } = require('./batch.cjs');
+const { compileStep, buildBatch } = require('./seed.cjs');
+const { link } = require('./native.cjs');
+
+const isolated = { SystemRoot: process.env.SystemRoot, PATH: path.join(process.env.SystemRoot, 'System32') };
+assert.equal(spawnSync('gcc', ['--version'], { env: isolated, timeout: 2000 }).error?.code, 'ENOENT');
 
 function cli(source, rows, status = 0) {
   const child = spawnSync(process.execPath, ['aion.cjs', 'batch', JSON.stringify(rows)], {
-    cwd: __dirname, input: source, encoding: 'utf8', windowsHide: true, timeout: 40000, killSignal: 'SIGKILL',
+    cwd: __dirname, env: isolated, input: source, encoding: 'utf8', windowsHide: true, timeout: 9000, killSignal: 'SIGKILL',
   });
   if (child.error) throw child.error;
   assert.equal(child.status, status, child.stderr + child.stdout);
@@ -75,3 +80,71 @@ withBatch(last, file => {
 });
 assert.equal(fs.existsSync(artifact), false);
 console.log('PASS same EXE: KERNEL32 only, 4 invalid streams, max payload, row isolation and cleanup');
+
+function checkLayout(file, source) {
+  const image = fs.readFileSync(file);
+  assert.deepEqual(image, buildBatch(source).image);
+  const pe = image.readUInt32LE(0x3c);
+  const opt = pe + 24;
+  const text = opt + 240;
+  const ro = text + 40;
+  const rw = ro + 40;
+  const u32 = at => image.readUInt32LE(at);
+  assert.equal(image.readUInt16LE(pe + 6), 3);
+  assert.deepEqual([text, ro, rw].map(at => u32(at + 36)), [0x60000020, 0x40000040, 0xc0000080]);
+  assert.equal(u32(rw + 16), 0);
+  assert.ok(u32(rw + 8) >= 256 * (32 + 36) + 1);
+  assert.ok(u32(opt + 56) >= u32(rw + 12) + u32(rw + 8));
+  assert.equal(u32(ro + 20) + u32(ro + 16), image.length);
+  const data = rva => {
+    const offset = rva - u32(ro + 12);
+    assert.ok(offset >= 0 && offset < u32(ro + 8));
+    return u32(ro + 20) + offset;
+  };
+  const imports = data(u32(opt + 120));
+  const table = data(u32(imports + 16));
+  const names = [];
+  for (let at = table; u32(at); at += 8) {
+    const name = data(u32(at)) + 2;
+    names.push(image.toString('ascii', name, image.indexOf(0, name)));
+  }
+  assert.deepEqual(names, ['GetStdHandle', 'GetFileType', 'ReadFile', 'GetLastError', 'WriteFile']);
+  const entry = data(u32(opt + 136));
+  assert.equal(u32(entry), u32(opt + 16));
+  assert.equal(u32(entry + 4) + compileStep(source).length, u32(text + 12) + u32(text + 8));
+  const unwind = data(u32(entry + 8));
+  assert.deepEqual([...image.subarray(unwind, unwind + 6)], [1, 4, 1, 0, 4, 0xa2]);
+  return image.length;
+}
+
+function compare(source) {
+  withBatch(source, file => {
+    const bytes = checkLayout(file, source);
+    const dir = path.dirname(file);
+    const reference = path.join(dir, 'reference.exe');
+    const code = compileStep(source);
+    const assembly = `.text\n.globl aion_step\naion_step:\n.byte ${code.join(',')}\n`;
+    function run(exe, input, status) {
+      const p = spawnSync(exe, [], { input, stdio: input ? 'pipe' : 'ignore', windowsHide: true,
+        cwd: dir, timeout: 2000, killSignal: 'SIGKILL' });
+      if (p.error) throw p.error;
+      assert.equal(p.status, status);
+      assert.equal(p.stdout?.length ?? 0, status ? 0 : input.length / 32 * 36);
+      return p.stdout;
+    }
+    try {
+      link(dir, 'batch.c', 'reference.exe', assembly, ['-nostdlib', '-Wl,--entry=start', '-s']);
+      for (const size of [null, 0, 1, 31, 32, 33, 64, 4064, 8191, 8192, 8193]) {
+        const input = size === null ? undefined : Buffer.alloc(size);
+        for (let i = 0; i < size; ++i) input[i] = (i * 131 + (i >>> 5)) & 255;
+        const status = size === null ? 1 : !size || size % 32 || size > 8192 ? 2 : 0;
+        assert.deepEqual(run(file, input, status), run(reference, input, status));
+      }
+      console.log(`PASS v4/v5: step=${code.length} bytes, EXE=${bytes} bytes, 11 matching statuses and payloads`);
+    } finally {
+      fs.rmSync(reference, { force: true });
+    }
+  });
+}
+
+for (const source of [last, ball, 'set 1\n' + 'gt 0\n'.repeat(63)]) compare(source);

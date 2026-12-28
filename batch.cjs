@@ -3,10 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { prepareStep } = require('./seed.cjs');
-const { link } = require('./native.cjs');
-
-const LIMIT = 256;
+const { buildBatch } = require('./seed.cjs');
+const { LIMIT } = require('./batch-layout.cjs');
 
 function pack(text) {
   if (text.length > 24576 || /[^\[\]0-9, \r\n\t]/.test(text)) {
@@ -39,15 +37,17 @@ function pack(text) {
 
 function withBatch(source, use) {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('requires Windows x64');
-  const { program, code } = prepareStep(source);
-  const assembly = `.text\n.globl aion_step\naion_step:\n.byte ${code.join(',')}\n`;
+  const { image, instructions, stepBytes } = buildBatch(source);
   const dir = fs.mkdtempSync(path.join(__dirname, 'aion-run-'));
   const file = path.join(dir, 'batch.exe');
   try {
-    link(dir, 'batch.c', 'batch.exe', assembly, ['-nostdlib', '-Wl,--entry=start', '-s']);
-    return use(file, { instructions: program.length, stepBytes: code.length });
+    fs.writeFileSync(file, image, { flag: 'wx' });
+    try {
+      return use(file, { instructions, stepBytes });
+    } finally {
+      fs.unlinkSync(file);
+    }
   } finally {
-    fs.rmSync(file, { force: true });
     fs.rmdirSync(dir);
   }
 }
