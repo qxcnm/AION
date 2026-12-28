@@ -187,9 +187,15 @@
 - `bash build-tools.sh 工具目录名` 仍只需两份可信 AION 工具（pack、object）作为种子。在根目录把 11 个组件各编译一次，链接出 `aion-{pack,check,layout,encode,compile,object}.exe` 六个工具。构建使用 Git Bash、MinGW-w64 GCC 和 binutils；C 仍承担解析调度、平台接口、复核和文件封装。运行单个工具仅需 Windows x64。
 - `node verify-tools.cjs` 在无 Node 的构建 PATH 下完成两轮，第二代和第三代各 17 个文件均与独立构造并经同一 GCC 链接的参考逐字节一致。第三代六工具在无 Node/GCC 的 PATH 下各处理 20 份合法样本，核验 IR、检查报告、布局、代码、目标文件和完整 EXE。5 个已比对的整数程序执行结果为 32、22、28、25、16；六工具均拒绝非法输入。源码错误及最后一个工具链接失败时均清掉整轮临时目录。交付样例 `select-sum.aion` 生成 115 字节 IR、196 字节 COFF、1024 字节 EXE，实跑返回 16。
 
-## 当前：AION v29 / 复用可信平台目标文件
+## AION v29 / 复用可信平台目标文件（`c884846`）
 
 - Git Bash：在可信环境用 `bash build-tools.sh --prepare-platform` 以 MinGW-w64 GCC 编译六份 C 平台对象，打印目录名和 64 位十六进制 SHA-256 摘要。单独保管此摘要。`bash build-tools.sh 工具目录名 --reuse 平台目录名 摘要` 用 v28 同一对可信种子、Git Bash 工具、`nm`、`ld` 和 MinGW 的 `libkernel32.a` 重建全部工具。首次种子及独立验收仍用 Node.js，保留 v28 全量源码构建。
 - 摘要覆盖两个构建脚本、`check-ir.c`、三个项目头文件及六个对象；先复制平台对象到本轮新目录，再核验，匹配才编译 `.aion` 并链接。脚本与外部工具链须可信。`node verify-platform.cjs` 拦截错误及畸形摘要、越界目录、对象和头文件改动；只给 `parse-digit.aion` 追加 `add 0` 时仅对应对象和前端 EXE 改变。
 - 构建 PATH 排除 `node/gcc/cc/clang/as`，两代各 17 个文件均与独立参考逐字节一致。六工具各验 20 份源码，5 个程序实跑及 6 个拒绝测试通过；`node verify-tools.cjs`、`node verify-ball-native.cjs` 回归通过（两窗口第 53 帧像素一致）。同一对种子交替串行 3 轮，含 Bash 启动、排除事后比对的中位时间：全量 28.735 秒，复用 19.600 秒；首次制备另计，单次 12.867 秒。
-- 下一步：实验由原生目标文件工具直接输出白名单内的组件符号，减少每个组件重复启动 `od/dd/nm` 等进程；保留旧路径对照、完整对象比对和非法符号拒绝。
+
+## 当前：AION v30 / 原生组件符号
+
+- Git Bash：先用 `bash build-tools.sh 旧工具目录名` 从 v29 过渡。已有 v30 的 pack/object 后用 `bash build-tools.sh --named 工具目录名` 或 `bash build-ball.sh --named 工具目录名`。前者可追加 `--reuse 平台目录名 摘要`，脚本和头文件已变，须按 v29 重新制备平台层。省去 `dd` 和符号改写；仍用 `od/cmp/nm` 等独立核对头和完整符号记录，依赖见 v29。
+- `aion-object.exe` 接受普通 IR（默认 `aion_step`）或 13 个固定组件名之一加 LF 和单份 IR（总长上限 344 字节）。例如 `{ printf 'aion_tick\n'; ./aion-pack.exe < ball.aion; } | ./aion-object.exe > ball.obj`，使用 `set -o pipefail`。IR 校验和仅覆盖原帧；脚本在链接前独立核对期望名称。`step-coff.h` 用编号查表替换初始化的静态指针，去掉额外的 `.data/.reloc`，工具 10752→9728 字节，仍只导入 9 个 KERNEL32 函数。
+- `node verify-check.cjs`、`node verify-tools.cjs`、`node verify-platform.cjs`、`node verify-ball-native.cjs` 通过。覆盖 13 个命名对象、796 字节最大对象、18 个非法请求、合法等长符号错配拦截；三个窗口各 4096 帧、82 次碰撞，第 53 帧逐像素一致。小球 EXE 与 v26 完全相同。v30 同一对种子复用同一平台，交替串行 3 轮，构建中位数脚本改名 10.984 秒、直接命名 7.973 秒，六轮各 17 份文件一致。
+- 下一步：用 AION 自身计算 COFF 的代码对齐、符号表位置、字符串表和文件大小，C 层独立验证，覆盖长度边界和新组件自身重建。

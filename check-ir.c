@@ -9,6 +9,9 @@ enum { HEADER = 6, WIDTH = 5, CRC = 4, LIMIT = 64, MAX_BYTES = HEADER + WIDTH * 
 #ifdef AION_PACK
 enum { SOURCE_LIMIT = 1024 };
 static BYTE input[SOURCE_LIMIT + 1];
+#elif defined(AION_OBJECT)
+enum { NAME_BYTES = sizeof "aion_validate" };
+static BYTE input[NAME_BYTES + MAX_BYTES + 1];
 #else
 static BYTE input[MAX_BYTES + 1];
 #endif
@@ -350,6 +353,9 @@ void start(void) {
 #ifdef AION_PACK
     uint32_t count = parse_source(size);
 #else
+#ifdef AION_OBJECT
+    size = object_request(size);
+#endif
     uint32_t count = check_frame(size);
     decode(count);
 #endif

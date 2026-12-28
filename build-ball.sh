@@ -4,8 +4,9 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 export LC_ALL=C
 source ./native-build.sh
 
+if [[ ${1:-} == --named ]]; then named=1; shift; fi
 if [[ $# -lt 1 || $# -gt 2 || ( $# -eq 2 && ${2:-} != --verify ) ]]; then
-    die 'usage: bash build-ball.sh <local tool directory> [--verify]'
+    die 'usage: bash build-ball.sh [--named] <local tool directory> [--verify]'
 fi
 if [[ ${2:-} == --verify ]]; then require_file verify-ball.c; fi
 begin_build "$1" window.c start.aion ball.aion

@@ -81,10 +81,16 @@ function verify() {
     console.log('PASS 2 relink generations, all 17 files match full source build without Node, compiler or assembler on PATH');
     checkSuite(second.dir);
 
+    const direct = run(root, ['--named', second.name, ...reuse]);
+    built.push(direct.dir);
+    compare(direct.dir, expected);
+    assert.deepEqual(fs.readdirSync(direct.dir).sort(), [...expected.keys()].sort());
+    console.log('PASS direct component symbols reproduce all 17 files in the isolated build');
+
     const file = path.join(root, 'parse-digit.aion');
     const source = fs.readFileSync(file, 'latin1').trimEnd() + '\nadd 0\n';
     fs.writeFileSync(file, source);
-    const updated = run(root, [second.name, ...reuse]);
+    const updated = run(root, ['--named', direct.name, ...reuse]);
     built.push(updated.dir);
     const changed = [...expected].filter(([name, bytes]) => !fs.readFileSync(path.join(updated.dir, name)).equals(bytes));
     assert.deepEqual(changed.map(([name]) => name).sort(), ['aion-pack.exe', 'parse-digit.obj']);

@@ -172,6 +172,36 @@ function expectedObject(source, symbol = 'aion_step') {
   return object;
 }
 
+async function checkNamedObjects(file) {
+  const roles = {
+    start: 'init', ball: 'tick', 'ir-codec': 'codec', 'validate-record': 'validate',
+    'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell', 'layout-width': 'width',
+    'layout-scan': 'scan', 'layout-fixup': 'fixup', 'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
+  };
+  const request = (name, bytes) => Buffer.concat([Buffer.from(name + '\n'), bytes]);
+  for (const [name, role] of Object.entries(roles)) {
+    const source = fixture(name), symbol = 'aion_' + role;
+    assert.deepEqual(check(file, request(symbol, packIR(source))), expectedObject(source, symbol));
+  }
+  const wide = 'set 1\n' + 'gt 0\n'.repeat(63);
+  const largest = request('aion_validate', packIR(wide));
+  assert.equal(largest.length, 344);
+  const expected = expectedObject(wide, 'aion_validate');
+  assert.equal(expected.length, 796);
+  await pipe(file, largest, expected, true);
+  const ir = packIR('set 0\nload 0');
+  for (const name of ['aion_step', 'aion_', 'aion_im', 'aion_immx', 'aion_init\r', 'aion_tick\0',
+    'aion_INIT', 'aion_validateX', 'aion_digit\naion_tick', 'aion_../x', 'a'.repeat(350)]) {
+    check(file, request(name, ir), 2);
+  }
+  for (const bytes of [Buffer.from('aion_tick'), Buffer.from('aion_tick\n'), largest.subarray(0, -1),
+    Buffer.concat([largest, Buffer.alloc(1)]), request('aion_imm', Buffer.concat([ir, ir]))]) check(file, bytes, 2);
+  assert.match(check(file, request('aion_tick', edit(ir, 12, 8)), 2).error, /expected slot/);
+  largest[100] ^= 1;
+  assert.match(check(file, largest, 2).error, /checksum/);
+  console.log('PASS 13 named components, fragmented 344-byte request, 796-byte COFF and 18 invalid requests');
+}
+
 function checkObjects(file) {
   const cwd = path.dirname(file);
   const obj = path.join(cwd, 'step.obj');
@@ -318,7 +348,10 @@ async function verify(mode) {
       for (const source of sources) expected.push(reference(source));
       checkLengths(file, mode);
       if (mode === 'compile') runPrograms(file);
-      else checkObjects(file);
+      else {
+        checkObjects(file);
+        await checkNamedObjects(file);
+      }
       checkDisagreements(dir, mode);
     } else if (mode !== 'check') {
       for (let i = 0; i < sources.length; i += 3) {

@@ -61,12 +61,13 @@ if [[ $# -eq 1 && $1 == --prepare-platform ]]; then
 fi
 
 action=full
+if [[ ${1:-} == --named ]]; then named=1; shift; fi
 if [[ $# -eq 4 && $2 == --reuse ]]; then
     action=reuse
     [[ $3 =~ ^aion-run-[a-zA-Z0-9]{6}$ && -d $3 && ! -L $3 ]] || die 'invalid platform directory'
     [[ $4 =~ ^[0-9a-f]{64}$ ]] || die 'expected a trusted platform pin'
 elif [[ $# -ne 1 ]]; then
-    die 'usage: bash build-tools.sh --prepare-platform | <tools> [--reuse <platform> <pin>]'
+    die 'usage: bash build-tools.sh --prepare-platform | [--named] <tools> [--reuse <platform> <pin>]'
 fi
 begin_build "$1" "${platform_sources[@]}" "${components[@]/%/.aion}"
 if [[ $action == reuse ]]; then
