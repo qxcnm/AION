@@ -1,7 +1,10 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
 const { crc32 } = require('node:zlib');
-const { parse, MAX_OPS } = require('./parse.cjs');
+const { parse, MAX_BYTES, MAX_OPS } = require('./parse.cjs');
+const { batch } = require('./batch.cjs');
 const { toRecords, inspectRecords } = require('./records.cjs');
 
 const MAGIC = Buffer.from('AION');
@@ -9,19 +12,26 @@ const VERSION = 1;
 const HEADER = 6, WIDTH = 5, CHECKSUM = 4;
 const MAX_IR_BYTES = HEADER + WIDTH * MAX_OPS + CHECKSUM;
 
-function packIR(source) {
-  const records = toRecords(parse(source));
-  const bytes = Buffer.alloc(HEADER + WIDTH * records.length + CHECKSUM);
+function frame(payload) {
+  const bytes = Buffer.alloc(HEADER + payload.length + CHECKSUM);
   MAGIC.copy(bytes);
   bytes[4] = VERSION;
-  bytes[5] = records.length;
-  let pos = HEADER;
-  for (const [id, value] of records) {
-    bytes[pos++] = id;
-    pos = bytes.writeUInt32LE(value, pos);
-  }
-  bytes.writeUInt32LE(crc32(bytes.subarray(0, pos)), pos);
+  bytes[5] = payload.length / WIDTH;
+  payload.copy(bytes, HEADER);
+  const end = HEADER + payload.length;
+  bytes.writeUInt32LE(crc32(bytes.subarray(0, end)), end);
   return bytes;
+}
+
+function packIR(source) {
+  const records = toRecords(parse(source));
+  const payload = Buffer.alloc(WIDTH * records.length);
+  let pos = 0;
+  for (const [id, value] of records) {
+    payload[pos++] = id;
+    pos = payload.writeUInt32LE(value, pos);
+  }
+  return frame(payload);
 }
 
 // Structural decoding only. Every consumer must still validate the instruction semantics.
@@ -43,9 +53,62 @@ function decodeIR(bytes) {
   return records;
 }
 
-function unpackIR(bytes) {
-  const records = decodeIR(bytes);
+function report(bytes, records) {
   return { ...inspectRecords(records), version: VERSION, bytes: bytes.length, records };
 }
 
-module.exports = { packIR, decodeIR, unpackIR, MAX_IR_BYTES };
+function unpackIR(bytes) {
+  return report(bytes, decodeIR(bytes));
+}
+
+function codecSource() {
+  const file = path.join(__dirname, 'ir-codec.aion');
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error('invalid IR codec');
+  return fs.readFileSync(file, 'latin1');
+}
+
+function convert(input) {
+  const size = input[0].length;
+  const expected = size === 2 ? WIDTH : 2;
+  const requests = input.map((record, i) => [...record, ...Array(WIDTH - size).fill(0), size, i]);
+  const { rows } = batch(codecSource(), JSON.stringify(requests));
+  if (rows.length !== input.length) throw new Error('IR codec: wrong row count');
+  return rows.map(({ state, result }, i) => {
+    const id = input[i][0];
+    if (state[0] !== id || state[5] !== size || state[6] !== i || state[7] !== result) {
+      throw new Error(`row ${i + 1}: IR codec response mismatch`);
+    }
+    if (id < 1 || id > 12) {
+      if (result !== 0) throw new Error(`row ${i + 1}: IR codec accepted invalid operation`);
+      throw Object.assign(new SyntaxError(`row ${i + 1}: invalid instruction`), { row: i + 1 });
+    }
+    const output = state.slice(0, expected);
+    if (result !== expected || (expected === WIDTH && output.some(value => value > 255))) {
+      throw new Error(`row ${i + 1}: invalid IR codec output`);
+    }
+    return output;
+  });
+}
+
+function packNative(source) {
+  const records = toRecords(parse(source));
+  const bytes = frame(Buffer.from(convert(records).flat()));
+  if (!bytes.equals(packIR(source))) throw new Error('native IR differs from host');
+  return bytes;
+}
+
+function unpackNative(bytes) {
+  const reference = decodeIR(bytes);
+  const input = reference.map((_, i) => {
+    const start = HEADER + i * WIDTH;
+    return [...bytes.subarray(start, start + WIDTH)];
+  });
+  const records = convert(input);
+  for (const [i, [id, value]] of records.entries()) {
+    if (id !== reference[i][0] || value !== reference[i][1]) throw new Error(`row ${i + 1}: decoded IR differs from host`);
+  }
+  return report(bytes, records);
+}
+
+module.exports = { packIR, decodeIR, unpackIR, packNative, unpackNative, MAX_IR_BYTES };

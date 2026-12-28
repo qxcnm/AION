@@ -107,9 +107,13 @@
 - `node aion.cjs rebuild-checked '[[360,180,5,4],[585,360,5,4],[720,0,5,4,6,0,4294967295]]' < ball.aion`。保留 v7、v10 对照。七组件按 3+3+1 分组，当前代的 `validate-record.aion` 校验下一代编码器、布局器及校验器自身，目标索引由槽 4 提供。Node.js 仍承担种子、文本解析和展开、调度、拼接、PE 及独立复核。
 - 实测对应组件跨代 EXE 逐字节相同。小球 21 个组件文件、56 次组件启动及 1 次目标启动，核对 630 条校验输入，结果 184、356、4。六处注入故障均在下一次启动前被拦截。与六组件路径交替 3 轮，CLI 中位 3041→4572 ms。校验器自身作为目标在受限 PATH 下通过。
 
-## 当前：AION v14 / 定宽中间表示 v1
+## AION v14 / 定宽中间表示 v1（`b747dea`）
 
 - Git Bash：`node aion.cjs pack-ir < ball.aion | node aion.cjs unpack-ir`。可把 `pack-ir` 的二进制标准输出重定向到 `.aionir`（已忽略），错误 JSON 走 stderr。文件头为 ASCII `AION`、版本 1 和条数 1..64（各 u8）；每条为 v11 编号 u8 + 操作数 u32 小端；末尾是前面全部字节的 CRC32 小端（本机 Node 24 内置 `node:zlib`）。总长 15..330 字节。解包严格检查版本、长度、校验和，再由固定 AION 校验器与宿主检查语义，输出展开后的指令和目标表。
 - `rebuild-checked` 为同一次重建按源码复用内存快照，小球任务 8 份快照供 15 次候选输入使用，每次重新解包和验证。独立源码与种子复核拦截了重新计算 CRC 后的合法指令替换。14 个程序往返后编码一致：去尾换行、统一 LF 的源码 3145 字节、展开文本 3430、紧凑 JSON 3090、二进制 2465。验收含 330 种截断、330 处单比特错误及 10 种校验和正确的非法数据。
-- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs` 通过。v0 五个及 v2 窗口 EXE 与历史一致。
-- 下一步：用 AION 读写定宽记录本身，独立验证跨字节与高位、非法编号和截断；继续保留宿主校验及执行前比对。
+
+## 当前：AION v15 / 原生记录编解码
+
+- `pack-ir` 和 `unpack-ir` 用 `ir-codec.aion`（62 条、286 字节）批量转换记录。槽 5 输入 2 或 5，槽 0 起放对应数量的字段或字节；槽 6 传行号，槽 7 与返回值是输出长度 5 或 2，0 表示拒绝。宿主负责文件头、CRC、分组和独立复核；重建快照仍以 v14 方式处理。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs` 通过。含 288 次转换、31 组非法记录、4 组回传故障、15 个程序及 64 条满容量样本；编解码器作为七组件三代重建目标运行通过。v0 五个及 v2 窗口 EXE 与历史一致。
+- 同一 Node 进程交替测 `ball.aion` 打包加解包 3 轮，含语义校验的中位耗时：v14 函数 92 ms、原生转换加宿主复核 249 ms（额外两次原生启动）。下一步将多程序快照按方向合批转换，验证边界与行号隔离，再接入重建。

@@ -1,0 +1,44 @@
+set 0
+store 7
+load 0
+sub 1
+gt 11
+ifz
+  load 5
+  sub 2
+  ifz
+    add 5
+    store 7
+    each 24 4,16 3,8 2,0 1
+      load 1
+      shr $0
+      and 255
+      store $1
+    end
+  end
+  load 5
+  sub 5
+  ifz
+    store 7
+    each 1,2,3,4
+      load $0
+      gt 255
+      plus 7
+      store 7
+    end
+    load 7
+    gt 0
+    sub 1
+    and 2
+    store 7
+    ifnz
+      load 4
+      each 3,2,1
+        mul 256
+        plus $0
+      end
+      store 1
+    end
+  end
+end
+load 7

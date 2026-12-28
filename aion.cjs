@@ -50,13 +50,13 @@ async function main() {
   const [action, ...args] = process.argv.slice(2);
   if (action === 'pack-ir' && args.length === 0) {
     if (process.stdout.isTTY) throw new SyntaxError('redirect binary output to a file or pipe');
-    const { packIR } = require('./ir.cjs');
-    process.stdout.write(packIR(await readSource()));
+    const { packNative } = require('./ir.cjs');
+    process.stdout.write(packNative(await readSource()));
     return;
   }
   if (action === 'unpack-ir' && args.length === 0) {
-    const { unpackIR, MAX_IR_BYTES } = require('./ir.cjs');
-    console.log(JSON.stringify(unpackIR(await readBytes(MAX_IR_BYTES, 'bytes'))));
+    const { unpackNative, MAX_IR_BYTES } = require('./ir.cjs');
+    console.log(JSON.stringify(unpackNative(await readBytes(MAX_IR_BYTES, 'bytes'))));
     return;
   }
   if (action === 'records' && args.length === 0) {
