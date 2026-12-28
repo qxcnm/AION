@@ -7,7 +7,7 @@ const { execFileSync, spawnSync } = require('node:child_process');
 const { build } = require('./build-check.cjs');
 const { inspect, expectedObject, checkImage, runPrograms, runBatches } = require('./verify-check.cjs');
 const { packIR, unpackIR } = require('./ir.cjs');
-const { compileStep, buildBatch } = require('./seed.cjs');
+const { compileStep, buildBatch, buildPair } = require('./seed.cjs');
 const { layouts } = require('./audit.cjs');
 const { checkAdapters, checkPipeline } = require('./verify-rows.cjs');
 
@@ -149,6 +149,10 @@ function checkSuite(dir) {
     }
   }
   const pack = source => run('pack', source);
+  const pair = [fixture('ball-steer'), fixture('ball-reflect')];
+  const frames = Buffer.concat([Buffer.from([2]), ...pair.map(pack)]);
+  assert.deepEqual(run('batch', frames), buildPair(...pair).image);
+  console.log('PASS native steer + reflect pair matches independently encoded PE');
   runPrograms(path.join(dir, 'aion-compile.exe'), pack);
   runBatches(path.join(dir, 'aion-batch.exe'), pack);
   const damaged = packIR(fixture('ball'));

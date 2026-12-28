@@ -1,6 +1,6 @@
 'use strict';
 
-const { parse, MAX_BYTES, MAX_OPS } = require('./parse.cjs');
+const { parse, MAX_BYTES } = require('./parse.cjs');
 const slots = { load: 0x8b, store: 0x89, plus: 0x03 };
 const opcodes = {
   set: [0xb8],       // mov eax, imm32
@@ -75,7 +75,7 @@ function executable(code, extra) {
 }
 
 function encode(program) {
-  const code = Buffer.alloc(MAX_OPS * 11 + 1);
+  const code = Buffer.alloc(program.length * 11 + 1);
   const offsets = [];
   const branches = [];
   let pos = 0;
@@ -160,6 +160,13 @@ function buildBatch(source) {
   return { instructions: program.length, stepBytes: code.length, image: batchImage(code) };
 }
 
+function buildPair(left, right) {
+  const program = [...parse(left), ...parse(right)];
+  const code = encode(program);
+  if (code.length > 699) throw new RangeError('combined step exceeds 699 bytes');
+  return { instructions: program.length, stepBytes: code.length, image: batchImage(code) };
+}
+
 function rebuildBatch(source, candidate) {
   const expected = compileStep(source);
   if (!Buffer.isBuffer(candidate) || candidate.length !== expected.length) throw new Error('invalid step length');
@@ -168,4 +175,4 @@ function rebuildBatch(source, candidate) {
   return batchImage(step);
 }
 
-module.exports = { compile, compileStep, prepareStep, build, buildBatch, rebuildBatch, MAX_BYTES };
+module.exports = { compile, compileStep, prepareStep, build, buildBatch, buildPair, rebuildBatch, MAX_BYTES };

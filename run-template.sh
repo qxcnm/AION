@@ -23,7 +23,7 @@ reject() {
 
 cleanup() {
     cd -- "$base"
-    rm -f -- "$work"/{aion-{pack,input,encode,batch,output}.exe,error.json,batches.jsonl,rows.{1..8}.bin,program.ir,program.exe,result.bin}
+    rm -f -- "$work"/{aion-{pack,input,encode,batch,output}.exe,error.json,batches.jsonl,rows.{1..8}.bin,program.ir,second.ir,pair.ir,program.exe,result.bin}
     rmdir -- "$work"
 }
 
@@ -35,9 +35,17 @@ PINS
 
 trap 'fail "runner failed"' ERR
 if [[ ${1:-} == --many ]]; then many=1; shift; fi
-[[ $# == 1 ]] || fail 'usage: bash run.sh [--many] source.aion < rows.json' 2
-[[ $1 =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,80}\.aion$ && -f $1 && ! -L $1 ]] || fail 'expected a local AION source file' 2
-source_path=$PWD/$1
+pair=0
+if [[ ${1:-} == --pair ]]; then pair=1; shift; fi
+(( $# == 1 + pair )) || fail 'usage: bash run.sh [--many] source.aion | --pair first.aion second.aion' 2
+sources=()
+for file in "$@"; do
+    if ((pair)); then context="\"program\":$((${#sources[@]} + 1)),"; fi
+    [[ $file =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,80}\.aion$ && -f $file && ! -L $file ]] || fail 'expected a local AION source file' 2
+    sources+=("$PWD/$file")
+done
+context=
+source_path=${sources[0]}
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 base=$PWD
 work=$(mktemp -d aion-run-XXXXXX)
@@ -50,7 +58,13 @@ cd -- "$work"
 check_tools
 
 stage=source
+if ((pair)); then context='"program":1,'; fi
 timeout 7s ./aion-pack.exe < "$source_path" > program.ir 2> error.json || reject "$?"
+if ((pair)); then
+    context='"program":2,'
+    timeout 7s ./aion-pack.exe < "${sources[1]}" > second.ir 2> error.json || reject "$?"
+    context=
+fi
 stage=input
 if ((many)); then
     limit=$((8 * (24576 + 2)))
@@ -83,14 +97,33 @@ for ((i = 1; i <= batches; ++i)); do
 done
 
 stage=encode
-report=$(timeout 7s ./aion-encode.exe < program.ir) || fail 'encoding failed'
 pattern='^\{"ok":true,"instructions":([1-9][0-9]?),"codeHex":"([0-9a-f]+)","stepBytes":([1-9][0-9]{0,2}),'
-[[ $report =~ $pattern ]] || fail 'invalid encoding report'
-count=${BASH_REMATCH[1]} code=${BASH_REMATCH[2]} length=${BASH_REMATCH[3]}
-((count <= 64 && length >= 6 && length <= 699 && ${#code} == 2 * length)) || fail 'encoding outside limits'
+encode() {
+    local report n hex bytes
+    report=$(timeout 7s ./aion-encode.exe < "$1") || fail 'encoding failed'
+    [[ $report =~ $pattern ]] || fail 'invalid encoding report'
+    n=${BASH_REMATCH[1]} hex=${BASH_REMATCH[2]} bytes=${BASH_REMATCH[3]}
+    ((n <= 64 && bytes >= 6 && bytes <= 699 && ${#hex} == 2 * bytes)) || fail 'encoding outside limits'
+    [[ $hex == b8*c3 ]] || fail 'invalid step boundaries'
+    count=$((count + n))
+    code+=${hex%??}
+}
+count=0 code= frame=program.ir
+if ((pair)); then context='"program":1,'; fi
+encode program.ir
+if ((pair)); then
+    context='"program":2,'
+    encode second.ir
+    context=
+    frame=pair.ir
+    { printf '\002'; dd if=program.ir status=none; dd if=second.ir status=none; } > pair.ir
+fi
+code+=c3
+length=$((${#code} / 2))
+((length <= 699)) || fail 'combined step exceeds 699 bytes' 2
 
 stage=compile
-timeout 7s ./aion-batch.exe < program.ir > program.exe 2> error.json || fail 'compilation failed'
+timeout 7s ./aion-batch.exe < "$frame" > program.exe 2> error.json || fail 'compilation failed'
 stage=verify
 # Only the text length, verified step and zero padding vary inside each seed template.
 size=$((428 + length))

@@ -21,6 +21,9 @@ static BYTE input[SOURCE_LIMIT + 1];
 #elif defined(AION_OBJECT)
 enum { NAME_BYTES = sizeof "aion_validate" };
 static BYTE input[NAME_BYTES + MAX_BYTES + 1];
+#elif defined(AION_BATCH)
+static BYTE input[2 * MAX_BYTES + 2];
+static uint32_t batch_program;
 #else
 static BYTE input[MAX_BYTES + 1];
 #endif
@@ -105,6 +108,8 @@ static void fail(UINT status, const char *reason, uint32_t row) {
     if (row && table_column) { text(",\"column\":"); number(table_column); }
 #elif defined(AION_INPUT)
     if (row && slot_position) { text(",\"slot\":"); number(slot_position - 1); }
+#elif defined(AION_BATCH)
+    if (batch_program) { text(",\"program\":"); number(batch_program); }
 #endif
     put('}');
     finish(status);
@@ -162,10 +167,10 @@ static uint32_t little32(const BYTE *p) {
 #if defined(AION_INPUT) || defined(AION_OUTPUT)
 #include "rows.h"
 #else
-static uint32_t frame_crc(DWORD end) {
+static uint32_t frame_crc(const BYTE *frame, DWORD end) {
     uint32_t crc = UINT32_MAX;
     for (DWORD i = 0; i < end; ++i) {
-        crc ^= input[i];
+        crc ^= frame[i];
         for (int j = 0; j < 8; ++j) crc = (crc >> 1) ^ ((0u - (crc & 1u)) & 0xedb88320u);
     }
     return ~crc;
@@ -174,20 +179,20 @@ static uint32_t frame_crc(DWORD end) {
 #ifdef AION_PACK
 #include "flat-source.h"
 #else
-static uint32_t check_frame(DWORD size) {
+static uint32_t check_frame(const BYTE *frame, DWORD size) {
     if (size < HEADER + CRC || size > MAX_BYTES) fail(2, "invalid IR size", 0);
-    if (little32(input) != 0x4e4f4941u) fail(2, "invalid IR magic", 0);
-    if (input[4] != 1) fail(2, "unsupported IR version", 0);
-    uint32_t count = input[5];
+    if (little32(frame) != 0x4e4f4941u) fail(2, "invalid IR magic", 0);
+    if (frame[4] != 1) fail(2, "unsupported IR version", 0);
+    uint32_t count = frame[5];
     if (!count || count > LIMIT) fail(2, "expected 1..64 IR records", 0);
     if (size != HEADER + WIDTH * count + CRC) fail(2, "IR length mismatch", 0);
-    if (frame_crc(size - CRC) != little32(input + size - CRC)) fail(2, "IR checksum mismatch", 0);
+    if (frame_crc(frame, size - CRC) != little32(frame + size - CRC)) fail(2, "IR checksum mismatch", 0);
     return count;
 }
 
-static void decode(uint32_t count) {
+static void decode(const BYTE *frame, uint32_t count) {
     for (uint32_t i = 0; i < count; ++i) {
-        const BYTE *p = input + HEADER + WIDTH * i;
+        const BYTE *p = frame + HEADER + WIDTH * i;
         uint32_t s[8] = {p[0], p[1], p[2], p[3], p[4], WIDTH, i, 0};
         uint32_t length = aion_codec(s);
         BOOL valid = p[0] >= 1 && p[0] <= 12;
@@ -384,11 +389,14 @@ void start(void) {
 #ifdef AION_PACK
     uint32_t count = parse_source(size);
 #else
+    DWORD offset = 0;
 #ifdef AION_OBJECT
     size = object_request(size);
+#elif defined(AION_BATCH)
+    offset = batch_offset(size);
 #endif
-    uint32_t count = check_frame(size);
-    decode(count);
+    uint32_t count = check_frame(input + offset, size - offset);
+    decode(input + offset, count);
 #endif
     validate(count);
 #ifdef AION_PACK

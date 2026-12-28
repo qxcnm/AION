@@ -48,9 +48,39 @@ static const struct batch_metadata metadata = {
 _Static_assert(ENTRY_SIZE == 428 && META(iat) == 0x2058 && BSS == 0x3000, "unexpected pipe ABI");
 _Static_assert(sizeof metadata == 404 && META(function) == 0x2180, "unexpected batch metadata");
 
-static void emit_program(uint32_t count) {
+enum { STEP_LIMIT = 699 };
+static BYTE first[STEP_LIMIT - 1];
+static DWORD first_size;
+
+static DWORD checked_length(uint32_t count) {
     DWORD length = offsets[count + 1];
-    if (length < 6 || length > 699 || length > sizeof code || code[length - 1] != 0xc3) fail(1, "invalid step size", 0);
+    if (length < 6 || length > STEP_LIMIT || length > sizeof code || code[length - 1] != 0xc3) fail(1, "invalid step size", 0);
+    return length;
+}
+
+static DWORD batch_offset(DWORD size) {
+    if (!size || input[0] != 2) return 0;
+    if (size < 1 + 2 * (HEADER + WIDTH + CRC) || size > 1 + 2 * MAX_BYTES) fail(2, "invalid pair size", 0);
+    batch_program = 1;
+    const BYTE *frame = input + 1;
+    DWORD split = 1 + HEADER + WIDTH * frame[5] + CRC;
+    if (split > size || split > 1 + MAX_BYTES) fail(2, "invalid first frame length", 0);
+    uint32_t count = check_frame(frame, split - 1);
+    decode(frame, count);
+    validate(count);
+    layout(count);
+    encode(count);
+    // Branches to the first ret now land on the second set, at the same byte offset.
+    first_size = checked_length(count) - 1;
+    for (DWORD i = 0; i < first_size; ++i) first[i] = code[i];
+    batch_program = 2;
+    return split;
+}
+
+static void emit_program(uint32_t count) {
+    DWORD second_size = checked_length(count);
+    DWORD length = first_size + second_size;
+    if (length > STEP_LIMIT) fail(2, "combined step exceeds 699 bytes", 0);
     uint32_t s[8] = {length};
     DWORD total = aion_batch(s);
     DWORD size = length + ENTRY_SIZE;
@@ -79,7 +109,8 @@ static void emit_program(uint32_t count) {
     rw->VirtualAddress = BSS;
     rw->Characteristics = IMAGE_SCN_CNT_UNINITIALIZED_DATA | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
     for (DWORD i = 0; i < ENTRY_SIZE; ++i) image.body[i] = entry[i];
-    for (DWORD i = 0; i < length; ++i) image.body[s[1] + i] = code[i];
+    for (DWORD i = 0; i < first_size; ++i) image.body[s[1] + i] = first[i];
+    for (DWORD i = 0; i < second_size; ++i) image.body[s[1] + first_size + i] = code[i];
     for (DWORD i = 0; i < sizeof metadata; ++i) image.body[s[4] + i] = ((const BYTE *)&metadata)[i];
     emit_binary((const BYTE *)&image, total);
 }

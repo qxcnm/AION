@@ -190,7 +190,7 @@ static void pack_records(uint32_t count) {
         if (little32(p + 1) != records[i].value) fail(1, "operand disagreement", record_location(i));
     }
     DWORD end = HEADER + WIDTH * count;
-    uint32_t crc = frame_crc(end);
+    uint32_t crc = frame_crc(input, end);
     for (unsigned j = 0; j < CRC; ++j) input[end + j] = (BYTE)(crc >> (8 * j));
     emit_binary(input, end + CRC);
 }
