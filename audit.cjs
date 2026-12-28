@@ -15,7 +15,7 @@ function kernel(name) {
   if (name === 'codec') return require('./ir.cjs').codecSource();
   if (name === 'validate') return validatorSource();
   const layout = layoutKernels.includes(name);
-  const parser = name === 'digit' || name === 'block';
+  const parser = name === 'digit' || name === 'block' || name === 'cell';
   if (!layout && !kernels.includes(name) && !parser) throw new Error('unknown component');
   const prefix = parser ? 'parse' : layout ? 'layout' : 'encode';
   const file = path.join(__dirname, `${prefix}-${name}.aion`);

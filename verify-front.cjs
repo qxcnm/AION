@@ -71,8 +71,8 @@ function checkBlockKernel() {
 
 function checkFaults(dir) {
   const file = path.join(dir, 'fault.exe');
-  const names = ['digit', 'codec', 'validate', 'block'];
-  const faults = [['digit'], ['codec'], ['validate'], ['block', 'set 11\nstore 3\nsub 10\nstore 4'],
+  const names = ['digit', 'codec', 'validate', 'block', 'cell'];
+  const faults = [['digit'], ['codec'], ['validate'], ['cell', 'set 1\nstore 4'], ['block', 'set 11\nstore 3\nsub 10\nstore 4'],
     ['block', 'set 12\nstore 3\nsub 10\nstore 4']];
   for (const [fault, replacement = 'set 1'] of faults) {
     let assembly = '.text\n';
@@ -82,13 +82,16 @@ function checkFaults(dir) {
     }
     try {
       link(dir, 'check-ir.c', 'fault.exe', assembly, ['-nostdlib', '-Wl,--entry=start', '-s', '-DAION_PACK']);
-      const source = fault === 'block' ? 'set 7\nifz\nadd 1\nend' : 'set 7';
-      assert.match(invoke(file, source, 1).error, /disagreement/);
+      const source = fault === 'block' ? 'set 7\nifz\nadd 1\nend'
+        : fault === 'cell' ? 'set 1\neach 3,4\nadd $0\nend' : 'set 7';
+      const reply = invoke(file, source, 1);
+      assert.match(reply.error, /disagreement/);
+      if (fault === 'cell') assert.deepEqual([reply.line, reply.row, reply.column], [3, 2, 1]);
     } finally {
       fs.rmSync(file, { force: true });
     }
   }
-  console.log('PASS faulty digit, codec, validator, block direction and length produce no IR');
+  console.log('PASS faulty digit, codec, validator, cell, block direction and length produce no IR');
 }
 
 function runVerified(file, source, image, expected) {
@@ -144,9 +147,76 @@ function checkBlocks(front, compiler) {
   console.log(`PASS ${examples.length} native branch executions, depths 1..31 and ${errors.length} line diagnostics`);
 }
 
+function checkCellKernel() {
+  const cell = fixture('parse-cell');
+  const vectors = [];
+  for (let rows = 2; rows <= 8; ++rows) {
+    for (let width = 1; width <= 8; ++width) {
+      for (let r = 0; r <= 8; ++r) {
+        for (let c = 0; c <= 8; ++c) vectors.push([r, c, rows, width]);
+      }
+    }
+  }
+  vectors.push([0, 0, 1, 1], [0, 0, 9, 8], [0, 0, 2, 0], [0, 0, 8, 9],
+    [4294967295, 0, 8, 8], [0, 4294967295, 8, 8], [0, 0, 4294967295, 8], [0, 0, 8, 4294967295]);
+  for (let i = 0; i < vectors.length; i += 256) {
+    const inputs = vectors.slice(i, i + 256);
+    const { rows } = batch(cell, JSON.stringify(inputs));
+    for (const [j, [r, c, h, w]] of inputs.entries()) {
+      const valid = h >= 2 && h <= 8 && w >= 1 && w <= 8 && r < h && c < w;
+      const index = valid ? r * 8 + c + 1 : 0;
+      assert.equal(rows[j].result, index);
+      assert.deepEqual(rows[j].state.slice(0, 5), [r, c, h, w, index]);
+    }
+  }
+  console.log(`PASS ${vectors.length} table cell selections and invalid dimensions`);
+}
+
+function checkTables(front, compiler) {
+  const full = Array.from({ length: 8 }, (_, r) => Array.from({ length: 8 }, (_, c) => r * 8 + c + 1).join(' ')).join(',');
+  const longest = 'set 0\nifz\n  each 1,2\n' + '    add $0\n'.repeat(31) + '  end\nend';
+  const examples = [
+    [fixture('select-sum'), 16], ['set 1\neach 1,2\nadd $0\nend', 4],
+    [`set 0\neach ${full}\nadd $7\nend`, 288],
+    ['set 0\neach 1,2,3,4,5,6,7\n' + 'add $0\n'.repeat(9) + 'end', 252],
+    [longest, 93], [longest.replace('set 0', 'set 7'), 7],
+    ['set 1\neach 2 3,4 5\nadd $0\nmul $1\nend\neach 1,2\nsub $0\nend', 62],
+    ['set 0\neach 4294967295,2\nadd $0\nend', 1],
+  ];
+  assert.deepEqual(parse(longest)[1], { op: 'skipnz', value: 62 });
+  for (const [source, expected] of examples) {
+    const ir = invoke(front, source);
+    assert.deepEqual(ir, packIR(source));
+    runVerified(path.join(path.dirname(front), 'table.exe'), source, invoke(compiler, ir), expected);
+  }
+  const invalid = [
+    ['each 1,2\nadd $0\nend', 1], ['set 0\neach 1\nadd $0\nend', 2],
+    ['set 0\neach 1,2,3,4,5,6,7,8,9\nadd $0\nend', 2],
+    ['set 0\neach 1 2,3\nadd $0\nend', 2, 2],
+    ['set 0\neach 1 2 3 4 5 6 7 8 9,0\nadd 1\nend', 2, 1],
+    ['set 0\neach 1 2,3 4294967296\nadd $0\nend', 2, 2, 2],
+    ['set 0\neach 1,02\nadd $0\nend', 2, 2, 1],
+    ['set 0\neach 1,2\nend', 3, 1], ['set 0\neach 1,2\nadd $0', 2, 1],
+    ['set 0\neach 1,2\neach 3,4\nadd $0\nend\nend', 3, 1],
+    ['set 0\neach 1,2\nadd $1\nend', 3, 1, 2], ['set 0\nload $0', 2, undefined, 1],
+    ['set 1\nifz\neach 2 3,4 8\nstore $1\nend\nend', 4, 2, 2],
+    ['set 1\neach 0,31,32\nshr $0\nend', 3, 3, 1],
+    ['set 1\neach 0,1\nskipz 1\nadd 1\nend', 3, 1],
+    ['set 1\neach 0,1\nadd $0\nend\nload 8', 5],
+    ['set 1\neach 1,2,3,4,5,6,7,8\n' + 'add $0\n'.repeat(8) + 'end', 10, 8],
+  ];
+  for (const [source, line, row, column] of invalid) {
+    assert.throws(() => parse(source), SyntaxError);
+    const reply = invoke(front, source, 2);
+    assert.deepEqual([reply.line, reply.row, reply.column], [line, row, column], source);
+  }
+  console.log(`PASS ${examples.length} verified table executions and ${invalid.length} indexed rejections`);
+}
+
 async function verify() {
   checkDigits();
   checkBlockKernel();
+  checkCellKernel();
   const tools = [];
   try {
     tools.push(build('pack'));
@@ -156,17 +226,19 @@ async function verify() {
     const dir = path.dirname(front);
     const names = ['baseline', 'candidate', 'branch', 'start', 'ball-v2', 'ball', 'eligible', 'encode-imm',
       'encode-slot', 'encode-flow', 'layout-width', 'layout-scan', 'layout-fixup', 'validate-record', 'ir-codec',
-      'parse-digit', 'parse-block', 'nested'];
+      'parse-digit', 'parse-block', 'nested', 'parse-cell', 'select-sum'];
     for (const name of names) {
       const source = fixture(name);
       const flat = parse(source).map(({ op, value }) => `${op} ${value}`).join('\n');
       const bytes = invoke(front, flat);
       assert.deepEqual(bytes, packIR(source));
-      if (!source.includes('each ')) assert.deepEqual(invoke(front, source), bytes);
+      const direct = invoke(front, source);
+      assert.deepEqual(direct, bytes);
+      assert.deepEqual(invoke(front, source.replace(/\r?\n/g, '\r\n')), direct);
       assert.deepEqual(invoke(front, flat.replaceAll('\n', '\r\n') + '\r\n'), bytes);
-      assert.deepEqual(invoke(compiler, bytes), compile(source));
+      assert.deepEqual(invoke(compiler, direct), compile(source));
     }
-    console.log(`PASS ${names.length} flattened fixtures: LF/CRLF IR and complete PE match`);
+    console.log(`PASS ${names.length} original and flattened fixtures: LF/CRLF IR and complete PE match`);
 
     const full = 'set 4294967295\r\n' + 'mul 4294967295\r\n'.repeat(63);
     assert.equal(full.length, 1024);
@@ -194,9 +266,9 @@ async function verify() {
     }
     assert.equal(invoke(front, 'set 0\nadd 4294967296', 2).line, 2);
     assert.equal(invoke(front, 'set 1\nskipnz 1\nload 8', 2).line, 3);
-    assert.equal(invoke(front, 'set 1\neach 1,2\nadd $0\nend', 2).line, 2);
-    console.log(`PASS ${invalid.length} malformed sources, line diagnostics and unsupported each rejected`);
+    console.log(`PASS ${invalid.length} malformed sources and line diagnostics`);
     checkBlocks(front, compiler);
+    checkTables(front, compiler);
     checkFaults(dir);
     await pipe(front, Buffer.from(full), packIR(full), true);
     await pipe(front, null, null, true);

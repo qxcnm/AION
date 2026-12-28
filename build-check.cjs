@@ -15,7 +15,7 @@ function build(mode = 'check') {
   const groups = [['codec', 'validate']];
   const options = ['-nostdlib', '-Wl,--entry=start', '-s'];
   if (mode === 'pack') {
-    groups.push(['digit', 'block']);
+    groups.push(['digit', 'block', 'cell']);
     options.push('-DAION_PACK');
   } else if (mode !== 'check') {
     groups.push(layoutKernels);

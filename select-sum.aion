@@ -1,0 +1,12 @@
+set 0
+store 0
+each 7 1,4 0,9 1
+  mul 0
+  add $1
+  ifnz
+    load 0
+    add $0
+    store 0
+  end
+end
+load 0

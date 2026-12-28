@@ -56,6 +56,7 @@ static void finish(UINT status) {
 #ifdef AION_PACK
 #define LOCATION "line"
 #define INPUT_HINT "redirect AION source to stdin"
+static uint32_t table_row, table_column;
 #else
 #define LOCATION "row"
 #define INPUT_HINT "redirect an AION IR file to stdin"
@@ -64,10 +65,20 @@ static void finish(UINT status) {
 static void fail(UINT status, const char *reason, uint32_t row) {
     used = 0;
     text("{\"ok\":false,\"error\":\"");
-    if (row) { text(LOCATION " "); number(row); text(": "); }
+    if (row) {
+        text(LOCATION " "); number(row);
+#ifdef AION_PACK
+        if (table_row) { text(", row "); number(table_row); }
+#endif
+        text(": ");
+    }
     text(reason);
     put('"');
     if (row) { text(",\"" LOCATION "\":"); number(row); }
+#ifdef AION_PACK
+    if (row && table_row) { text(",\"row\":"); number(table_row); }
+    if (row && table_column) { text(",\"column\":"); number(table_column); }
+#endif
     put('}');
     finish(status);
 }
@@ -160,7 +171,7 @@ static void decode(uint32_t count) {
 #endif
 
 #ifdef AION_PACK
-#define RECORD_LINE(i) source_line[i]
+#define RECORD_LINE(i) record_location(i)
 #else
 #define RECORD_LINE(i) ((i) + 1)
 #endif

@@ -154,9 +154,15 @@
 - `flat-source.h` 定界并识别操作名，`parse-digit.aion` 逐位检查无符号十进制累积，C 以 64 位独立比对。`validate-record` 复核程序语义，`ir-codec` 生成记录。前端 6656 字节，编译器 9216 字节；成品只导入 KERNEL32，构建工具本身仍用 Node.js 和 MinGW-w64。抽取 CRC 和二进制输出逻辑后旧工具重建文件字节有变化，v18..v21 基线与 CRC 错误样本的退出码、标准输出及错误输出与历史工具一致。
 - 无 Node.js/GCC 的 PATH 下，扁平化的 16 个程序均与种子 IR、EXE 一致，8 个样本通过独立预期限时执行。覆盖 1792 组数字状态、32 个非法源码、3 个错误组件、分段读取与超时。
 
-## 当前：AION v23 / 独立嵌套条件前端
+## AION v23 / 独立嵌套条件前端（`3585011`）
 
 - `aion-pack.exe` 新增 `ifz/ifnz/end`。按物理行识别整份程序的结构化模式，仅在此模式允许空格缩进且拒绝显式跳过。`flat-source.h` 以有界栈配对、保留源码行号；`parse-block.aion` 由分支索引、块尾位置、方向算出反向条件指令和跳过条数，C 独立复核，再对全部指令做语义检查。`each` 仍需宿主展开。
 - 前端 7680 字节，两次构建一致；后端 9216 字节，与 v22 逐字节一致。无 Node.js/GCC 的 PATH 下直接编译 `nested.aion`，初值 8/7/4 返回 25/8/5。`parse-block.aion` 本身可由该管道直接编译。实测 8324 组位置方向、1..31 层嵌套、14 个诊断行号、5 种错误组件、18 个扁平化样本的 IR 和 EXE。v0 五个与 v2 窗口 EXE 与历史一致。
 - 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs && node verify-rebuild-ir.cjs && node verify-check.cjs && node verify-front.cjs` 通过。
-- 下一步：支持 `each` 和 `$0..$7`，保留 2..8 等宽行、1..8 列、禁止嵌套 `each`、展开最多 64 条及错误行列追踪，直接编译全部现有合法 `.aion` 源码。
+
+## 当前：AION v24 / 独立参数表展开
+
+- 原生 `--pack` 前端支持 `each`、`$0..$7`。`flat-source.h` 按行回放表体，条件栈深度决定 `end` 归属。单表 2..8 行、1..8 列，拒绝嵌套表，展开限 64 条。`parse-cell.aion` 校验维度和下标，给出步长为 8 的一基索引，C 层复核后读表。诊断 `line` 为源码行，适用时附 `row`、`column`（从 1 开始）。
+- Git Bash：`set -o pipefail; ./aion-pack.exe < select-sum.aion | ./aion-compile.exe > result.exe`。前后端均 9216 字节，使用时仅需 Windows x64，工具自身仍用 Node.js 与 MinGW-w64 构建。20 个合法样本原文、扁平版及 CRLF 版本得到一致 IR，原文经原生管道生成的完整 PE 与种子一致。`select-sum` 选择 7、9 求和返回 16。
+- v23 的 17 组验收命令全部通过。实测 4544 个单元定位用例、8 个表程序执行、17 个带定位的拒绝案例和错误组件拦截。v0 五个与 v2 窗口 EXE 保持历史字节。
+- 下一步：让原生工具输出可链接的受限 Win64 叶函数目标文件，核对固定符号、代码节、零外部依赖及实际调用。随后用于重建窗口示例和编译组件，逐步替换 Node.js 构建调度。
