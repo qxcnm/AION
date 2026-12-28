@@ -111,14 +111,18 @@ function standalone(program, code, state) {
   return executable(Buffer.concat([init, inputs, code]));
 }
 
+function prepareStep(source) {
+  const program = parse(source);
+  return { program, code: encode(program) };
+}
+
 // Win64 ABI: uint32_t step(uint32_t state[8])
 function compileStep(source) {
-  return encode(parse(source));
+  return prepareStep(source).code;
 }
 
 function build(source, state = []) {
-  const program = parse(source);
-  const code = encode(program);
+  const { program, code } = prepareStep(source);
   return { program, stepBytes: code.length, image: standalone(program, code, state) };
 }
 
@@ -126,4 +130,4 @@ function compile(source, state) {
   return build(source, state).image;
 }
 
-module.exports = { compile, compileStep, build, MAX_BYTES };
+module.exports = { compile, compileStep, prepareStep, build, MAX_BYTES };
