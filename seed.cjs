@@ -134,4 +134,9 @@ function compile(source) {
   return executable(Buffer.concat([init, code]));
 }
 
-module.exports = { compile, MAX_BYTES };
+// Win64 ABI: uint32_t step(uint32_t state[8])
+function compileStep(source) {
+  return encode(parse(source));
+}
+
+module.exports = { compile, compileStep, MAX_BYTES };

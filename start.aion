@@ -1,0 +1,9 @@
+set 360
+store 0
+sub 180
+store 1
+load 7
+add 5
+store 2
+sub 1
+store 3
