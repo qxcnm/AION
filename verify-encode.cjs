@@ -7,6 +7,9 @@ const { execFileSync } = require('node:child_process');
 const { audit, candidate } = require('./audit.cjs');
 const { batch } = require('./batch.cjs');
 const { compileStep, compile } = require('./seed.cjs');
+const { build } = require('./build-check.cjs');
+const { packIR } = require('./ir.cjs');
+const vectors = [];
 
 function fixture(name) {
   return fs.readFileSync(path.join(__dirname, `${name}.aion`), 'latin1');
@@ -16,6 +19,7 @@ function check(source, expected) {
   const { code } = candidate(source);
   assert.deepEqual(code, expected);
   assert.deepEqual(compileStep(source), expected);
+  vectors.push({ source, expected });
 }
 
 check(fixture('baseline'), Buffer.from('b807000000050500000069c0030000002d04000000c3', 'hex'));
@@ -77,6 +81,23 @@ try {
 } finally {
   for (const file of ['expected.o', 'expected.bin']) fs.rmSync(path.join(cwd, file), { force: true });
   fs.rmdirSync(cwd);
+}
+
+const encoder = build('encode');
+try {
+  for (const { source, expected } of vectors) {
+    const reply = JSON.parse(execFileSync(encoder, [], {
+      cwd: path.dirname(encoder), input: packIR(source), encoding: 'utf8', timeout: 8000, windowsHide: true,
+      env: { SystemRoot: process.env.SystemRoot, PATH: path.join(process.env.SystemRoot, 'System32') },
+    }));
+    assert.equal(reply.ok, true);
+    assert.equal(reply.stepBytes, expected.length);
+    assert.equal(reply.codeHex, expected.toString('hex'));
+  }
+  console.log('PASS standalone encoder vs four hand-coded vectors and GNU as');
+} finally {
+  fs.unlinkSync(encoder);
+  fs.rmdirSync(path.dirname(encoder));
 }
 
 const shifts = 'set 0\n' + [0, 1, 16, 24, 31].map((n, i) => `load 0\nshr ${n}\nstore ${i + 1}`).join('\n');

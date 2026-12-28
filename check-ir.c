@@ -206,6 +206,69 @@ static void list(const uint32_t *values, uint32_t count) {
 }
 #endif
 
+#ifdef AION_ENCODE
+extern uint32_t aion_imm(uint32_t state[8]);
+extern uint32_t aion_slot(uint32_t state[8]);
+extern uint32_t aion_flow(uint32_t state[8]);
+
+static BYTE code[LIMIT * 11 + 1];
+
+static BOOL matches(uint32_t id, uint32_t value, const BYTE *p) {
+    static const BYTE immediate[] = {0, 0xb8, 0x05, 0x2d, 0x25};
+    static const BYTE slot[] = {0x8b, 0x89, 0x03};
+    switch (id) {
+    case 1: case 2: case 3: case 4:
+        return p[0] == immediate[id] && little32(p + 1) == value;
+    case 5:
+        return p[0] == 0x69 && p[1] == 0xc0 && little32(p + 2) == value;
+    case 6: case 7: case 8:
+        return p[0] == slot[id - 6] && p[1] == 0x41 && p[2] == 4 * value;
+    case 9:
+        return p[0] == 0xc1 && p[1] == 0xe8 && p[2] == value;
+    case 10:
+        return p[0] == 0x3d && little32(p + 1) == value &&
+               p[5] == 0x0f && p[6] == 0x97 && p[7] == 0xc0 &&
+               p[8] == 0x0f && p[9] == 0xb6 && p[10] == 0xc0;
+    case 11: case 12:
+        return p[0] == 0x85 && p[1] == 0xc0 && p[2] == 0x0f &&
+               p[3] == (id == 11 ? 0x84 : 0x85) && little32(p + 4) == value;
+    case 13:
+        return p[0] == 0xc3 && !value;
+    default:
+        return FALSE;
+    }
+}
+
+static void encode(uint32_t count) {
+    uint32_t pos = 0;
+    for (uint32_t i = 0; i <= count; ++i) {
+        uint32_t id = i == count ? 13 : records[i].id;
+        uint32_t value = id >= 11 ? deltas[i] : records[i].value;
+        uint32_t s[8] = {id, value};
+        uint32_t n = id <= 5 ? aion_imm(s) : id <= 9 ? aion_slot(s) : aion_flow(s);
+        if (s[0] != id || s[1] != value || s[5] != n || s[6] || s[7] || n != widths[i] ||
+            !n || n > 11 || pos != offsets[i] || n > sizeof code - pos || pos + n != offsets[i + 1]) {
+            fail(1, "encoder record disagreement", i + 1);
+        }
+        // Win64 stores the three returned words in little-endian order.
+        const BYTE *p = (const BYTE *)&s + 2 * sizeof s[0];
+        if (!matches(id, value, p)) fail(1, "encoder byte disagreement", i + 1);
+        for (uint32_t j = n; j < 12; ++j) {
+            if (p[j]) fail(1, "nonzero encoder padding", i + 1);
+        }
+        for (uint32_t j = 0; j < n; ++j) code[pos++] = p[j];
+    }
+}
+
+static void hex_code(uint32_t size) {
+    static const char hex[] = "0123456789abcdef";
+    for (uint32_t i = 0; i < size; ++i) {
+        put(hex[code[i] >> 4]);
+        put(hex[code[i] & 15]);
+    }
+}
+#endif
+
 void start(void) {
     DWORD size = read_input();
     uint32_t count = check_frame(size);
@@ -214,6 +277,10 @@ void start(void) {
     text("{\"ok\":true,\"instructions\":"); number(count);
 #ifdef AION_LAYOUT
     layout(count);
+#ifdef AION_ENCODE
+    encode(count);
+    text(",\"codeHex\":\""); hex_code(offsets[count + 1]); put('"');
+#endif
     text(",\"stepBytes\":"); number(offsets[count + 1]);
     text(",\"offsets\":"); list(offsets, count + 1);
     text(",\"widths\":"); list(widths, count + 1);

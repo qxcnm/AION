@@ -132,9 +132,14 @@
 - `node build-check.cjs` 打印 `aion-check.exe` 绝对路径。Git Bash 可运行 `checker=$(node build-check.cjs) && node aion.cjs pack-ir < ball.aion | "$checker"`。已有单帧时在 EXE 目录运行 `./aion-check.exe < ball.aionir`。标准输入只读文件或管道，限 330 字节，管道限时 5 秒；JSON 输出限 8192 字节。退出码 0 成功，2 输入非法，1 接口或内部复核错误。输入仅作数据。
 - 构建用 Node.js 调度 v17 的 AION 组件生成 `ir-codec` 和 `validate-record` 函数，逐字节对照种子后用 MinGW-w64 链接 `check-ir.c`（Win32 输入输出、文件头、CRC 和独立规则复核）。成品 6656 字节，两次构建一致，仅导入 KERNEL32 的 9 个函数。在无 Node.js/GCC 的 PATH 中，15 个样本和 4 个边界程序与两条解包路径一致，32 个非法帧拒绝，分段输入及超时通过。交替 5 轮 `ball.aionir`，含进程启动和 JSON 解析的中位耗时 `unpack-ir` 466 ms、原生工具 68 ms。
 
-## 当前：AION v19 / 独立原生 IR 布局工具
+## AION v19 / 独立原生 IR 布局工具（`082c14d`）
 
 - `node build-check.cjs --layout` 构建 `aion-layout.exe`。在工具目录用 `./aion-layout.exe < ball.aionir`，输入、限额和退出码同 v18。新增 `width/scan/fixup` 三个 AION 函数参与宽度、组内及组间累计和、起止位置和分支位移计算，C 层独立复核。输出布局 JSON 含返回指令的位置和长度；`stepBytes` 是预计函数长度。构建依赖同 v18。
 - 实测 7680 字节，两次构建一致；无 Node.js/GCC 的 PATH 下核对 15 个样本和 4 个边界程序、1..64 全长度及 32 个非法帧。用受限的 `set 0` 依次替换三种布局组件，全部在输出前拒绝。交替 5 轮含启动和 JSON 解析：小球 IR 原生布局中位 76 ms；源码 `layout` 中位 846 ms，后者另含文本解析、候选编码及种子字节复核，工作范围不同。
-- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs && node verify-rebuild-ir.cjs && node verify-check.cjs` 通过。v0 五个、v2 窗口和 v18 检查器均与历史 EXE 一致。
-- 下一步：接入三个 AION 编码器，让独立工具按已验证布局输出候选函数字节作数据，对照种子及独立参考，不执行输入。
+
+## 当前：AION v20 / 独立原生 IR 编码器
+
+- `node build-check.cjs --encode` 构建 `aion-encode.exe`。在工具目录运行 `./aion-encode.exe < ball.aionir`。构建依赖同 v18，运行只导入 KERNEL32 的 9 个函数。v19 基础上接入 `imm/slot/flow`，8 个 AION 组件同进程工作。C 层逐条核对宽度、位置、返回长度、指令字节和填充，整份通过才输出 `codeHex`（Win64 叶函数，`uint32_t step(uint32_t state[8])`）和布局。输入和候选函数均只作数据。
+- 成品 9216 字节，两次构建一致。无 Node.js/GCC 的 PATH 下通过 1..64 全长度、699 字节最长函数、15 个样本、4 个边界程序、32 个非法帧和 8 个错误组件替换测试；另逐字节匹配 4 个手写向量及 GNU `as` 的 224 字节全指令样本。小球函数 272 字节。相同 IR 交替运行 5 轮，含启动和 JSON 解析，v19 布局与 v20 编码中位 32、45 ms。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs && node verify-rebuild-ir.cjs && node verify-check.cjs` 通过。v0 五个、v2 窗口及 v18/v19 工具均与历史 EXE 一致。
+- 下一步：让原生工具将已核验函数封装为单次运行的受限整数 PE。先与种子按完整文件逐字节对照，仅对通过独立验证的项目样本限时执行；保留零导入、固定状态区和拒绝路径。

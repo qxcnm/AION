@@ -77,7 +77,7 @@ function edit(frame, index, value) {
   return copy;
 }
 
-function checkLengths(file) {
+function checkLengths(file, mode) {
   const ops = ['load 7', 'shr 24', 'mul 3', 'add 7', 'gt 0'];
   const widths = [3, 3, 6, 5, 11];
   for (let count = 1; count <= 64; ++count) {
@@ -100,6 +100,7 @@ function checkLengths(file) {
     assert.deepEqual(result.offsets, offsets);
     const code = compileStep(source);
     assert.equal(result.stepBytes, code.length);
+    if (mode === 'encode') assert.equal(result.codeHex, code.toString('hex'));
     assert.equal(code[offsets[count]], 0xc3);
     assert.deepEqual(result.branches, count > 2 ? [
       { instruction: 2, target: count + 1, bytes: code.readInt32LE(9) },
@@ -108,23 +109,38 @@ function checkLengths(file) {
   console.log('PASS 1..64 instructions, independent widths and seed displacements');
 }
 
-function checkDisagreements(dir) {
-  const input = packIR('set 0\nskipz 1\nload 7');
+function checkDisagreements(dir, mode) {
   const file = path.join(dir, 'fault.exe');
-  for (const [fault, reason] of [['width', /width disagreement/], ['scan', /block size disagreement/], ['fixup', /layout disagreement/]]) {
+  const components = ['codec', 'validate', 'width', 'scan', 'fixup'];
+  const flags = ['-nostdlib', '-Wl,--entry=start', '-s', '-DAION_LAYOUT'];
+  const faults = [
+    ['width', /width disagreement/], ['scan', /block size disagreement/], ['fixup', /layout disagreement/],
+  ];
+  if (mode === 'encode') {
+    components.push('imm', 'slot', 'flow');
+    flags.push('-DAION_ENCODE');
+    faults.push(
+      ['imm', /encoder record disagreement/],
+      ['imm', /encoder byte disagreement/, 'set 5\nstore 5'],
+      ['slot', /encoder byte disagreement/, 'set 3\nstore 5'],
+      ['flow', /encoder byte disagreement/, 'set 8\nstore 5'],
+      ['flow', /nonzero encoder padding/, 'set 451\nstore 2\nsub 450\nstore 5', 'set 0'],
+    );
+  }
+  for (const [fault, reason, replacement = 'set 0', program = 'set 0\nskipz 1\nload 7'] of faults) {
     let assembly = '.text\n';
-    for (const name of ['codec', 'validate', 'width', 'scan', 'fixup']) {
-      const code = compileStep(fault === name ? 'set 0' : kernel(name));
+    for (const name of components) {
+      const code = compileStep(fault === name ? replacement : kernel(name));
       assembly += `.globl aion_${name}\naion_${name}:\n.byte ${code.join(',')}\n`;
     }
     try {
-      link(dir, 'check-ir.c', 'fault.exe', assembly, ['-nostdlib', '-Wl,--entry=start', '-s', '-DAION_LAYOUT']);
-      assert.match(check(file, input, 1).error, reason);
+      link(dir, 'check-ir.c', 'fault.exe', assembly, flags);
+      assert.match(check(file, packIR(program), 1).error, reason);
     } finally {
       fs.rmSync(file, { force: true });
     }
   }
-  console.log('PASS incorrect AION width, scan and fixup components rejected without partial output');
+  console.log(`PASS ${mode}: ${faults.length} faulty components rejected without partial output`);
 }
 
 async function verify(mode) {
@@ -142,15 +158,22 @@ async function verify(mode) {
     const sources = [...files.map(fixture), 'set 0', 'set 4294967295\n' + 'add 4294967295\n'.repeat(63),
       'set 0\nskipnz 62\n' + 'gt 0\n'.repeat(62), dense.join('\n')];
     const expected = [];
-    if (mode === 'layout') {
+    if (mode !== 'check') {
       for (let i = 0; i < sources.length; i += 3) {
         for (const { matched, ...report } of layouts(sources.slice(i, i + 3))) {
           assert.equal(matched, true);
+          if (mode === 'encode') report.codeHex = compileStep(sources[expected.length]).toString('hex');
           expected.push(report);
         }
       }
-      checkLengths(file);
-      checkDisagreements(dir);
+      checkLengths(file, mode);
+      checkDisagreements(dir, mode);
+      if (mode === 'encode') {
+        const wide = 'set 4294967295\n' + 'gt 4294967295\n'.repeat(63);
+        const longest = check(file, packIR(wide));
+        assert.equal(longest.stepBytes, 699);
+        assert.equal(longest.codeHex, compileStep(wide).toString('hex'));
+      }
     } else {
       for (const source of sources) {
         const bytes = packIR(source);
@@ -199,4 +222,8 @@ async function verify(mode) {
   }
 }
 
-verify('check').then(() => verify('layout')).catch(error => { console.error(error); process.exitCode = 1; });
+async function main() {
+  for (const mode of ['check', 'layout', 'encode']) await verify(mode);
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
