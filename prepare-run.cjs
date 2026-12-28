@@ -7,7 +7,7 @@ const { createHash } = require('node:crypto');
 const { buildBatch } = require('./seed.cjs');
 const { reference, remove } = require('./verify-tools.cjs');
 
-const tools = ['pack', 'input', 'encode', 'batch', 'output'].map(mode => `aion-${mode}.exe`);
+const tools = ['pack', 'input', 'encode', 'batch', 'output', 'effects'].map(mode => `aion-${mode}.exe`);
 
 function prepare() {
   const expected = reference();

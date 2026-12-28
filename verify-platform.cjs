@@ -54,7 +54,7 @@ function verify() {
     for (const seed of seeds) fs.writeFileSync(path.join(root, seed), expected.get(seed), { flag: 'wx' });
     platform = run(root, ['--prepare-platform']);
     assert.match(platform.pin, /^[a-f0-9]{64}$/);
-    const objects = ['batch', 'check', 'compile', 'encode', 'input', 'layout', 'object', 'output', 'pack']
+    const objects = ['batch', 'check', 'compile', 'effects', 'encode', 'input', 'layout', 'object', 'output', 'pack']
       .map(mode => `${mode}.platform.obj`);
     assert.deepEqual(fs.readdirSync(platform.dir).sort(), objects);
     const reuse = ['--reuse', platform.name, platform.pin];
@@ -79,14 +79,14 @@ function verify() {
     built.push(second.dir);
     compare(second.dir, expected);
     for (const dir of built) assert.deepEqual(fs.readdirSync(dir).sort(), [...expected.keys()].sort());
-    console.log('PASS 2 relink generations, all 23 files match full source build without Node, compiler or assembler on PATH');
+    console.log('PASS 2 relink generations, all 25 files match full source build without Node, compiler or assembler on PATH');
     checkSuite(second.dir);
 
     const direct = run(root, ['--named', second.name, ...reuse]);
     built.push(direct.dir);
     compare(direct.dir, expected);
     assert.deepEqual(fs.readdirSync(direct.dir).sort(), [...expected.keys()].sort());
-    console.log('PASS direct component symbols reproduce all 23 files in the isolated build');
+    console.log('PASS direct component symbols reproduce all 25 files in the isolated build');
 
     const file = path.join(root, 'parse-digit.aion');
     const source = fs.readFileSync(file, 'latin1').trimEnd() + '\nadd 0\n';

@@ -102,7 +102,7 @@ async function verify() {
     }
     inject('[[ $(wc -c < result.bin)', ': > result.bin');
     assert.equal(run(baseline, '[[]]', 1).error, 'result count mismatch');
-    console.log('PASS five tool mutations, eight image changes before launch and lost result rejected');
+    console.log(`PASS ${tools.length} tool mutations, eight image changes before launch and lost result rejected`);
 
     fs.writeFileSync(script, clean);
     const maximum = many('set 4294967295', (full + '\r\n').repeat(8));

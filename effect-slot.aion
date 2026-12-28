@@ -1,0 +1,24 @@
+set 0
+plus 3
+store 4
+load 0
+sub 6
+gt 2
+ifz
+  load 1
+  mul 4294967295
+  plus 2
+  ifz
+    load 3
+    and 12
+    add 1
+    store 4
+    load 0
+    sub 7
+    ifz
+      add 6
+      store 4
+    end
+  end
+end
+load 4

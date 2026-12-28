@@ -21,7 +21,7 @@ static BYTE input[SOURCE_LIMIT + 1];
 #elif defined(AION_OBJECT)
 enum { NAME_BYTES = sizeof "aion_validate" };
 static BYTE input[NAME_BYTES + MAX_BYTES + 1];
-#elif defined(AION_BATCH)
+#elif defined(AION_BATCH) || defined(AION_EFFECTS)
 static BYTE input[2 * MAX_BYTES + 2];
 static uint32_t batch_program;
 #else
@@ -35,7 +35,7 @@ static char output[8192];
 #endif
 static DWORD used;
 #if !defined(AION_INPUT) && !defined(AION_OUTPUT)
-#ifndef AION_LAYOUT
+#if !defined(AION_LAYOUT) && !defined(AION_EFFECTS)
 static const char names[][7] = {"", "set", "add", "sub", "and", "mul", "load", "store", "plus", "shr", "gt", "skipz", "skipnz"};
 #endif
 static struct { uint32_t id, value, target; } records[LIMIT];
@@ -108,7 +108,7 @@ static void fail(UINT status, const char *reason, uint32_t row) {
     if (row && table_column) { text(",\"column\":"); number(table_column); }
 #elif defined(AION_INPUT)
     if (row && slot_position) { text(",\"slot\":"); number(slot_position - 1); }
-#elif defined(AION_BATCH)
+#elif defined(AION_BATCH) || defined(AION_EFFECTS)
     if (batch_program) { text(",\"program\":"); number(batch_program); }
 #endif
     put('}');
@@ -384,6 +384,27 @@ static void hex_code(uint32_t size) {
 #endif
 #endif
 
+#ifdef AION_EFFECTS
+#include "effects.h"
+#endif
+
+#if defined(AION_BATCH) || defined(AION_EFFECTS)
+static DWORD batch_offset(DWORD size) {
+    if (!size || input[0] != 2) return 0;
+    if (size < 1 + 2 * (HEADER + WIDTH + CRC) || size > 1 + 2 * MAX_BYTES) fail(2, "invalid pair size", 0);
+    batch_program = 1;
+    const BYTE *frame = input + 1;
+    DWORD split = 1 + HEADER + WIDTH * frame[5] + CRC;
+    if (split > size || split > 1 + MAX_BYTES) fail(2, "invalid first frame length", 0);
+    uint32_t count = check_frame(frame, split - 1);
+    decode(frame, count);
+    validate(count);
+    first_component(count);
+    batch_program = 2;
+    return split;
+}
+#endif
+
 void start(void) {
     DWORD size = read_input();
 #ifdef AION_PACK
@@ -392,7 +413,7 @@ void start(void) {
     DWORD offset = 0;
 #ifdef AION_OBJECT
     size = object_request(size);
-#elif defined(AION_BATCH)
+#elif defined(AION_BATCH) || defined(AION_EFFECTS)
     offset = batch_offset(size);
 #endif
     uint32_t count = check_frame(input + offset, size - offset);
@@ -401,6 +422,8 @@ void start(void) {
     validate(count);
 #ifdef AION_PACK
     pack_records(count);
+#elif defined(AION_EFFECTS)
+    emit_effects(count);
 #elif defined(AION_COMPILE)
     layout(count);
     encode(count);

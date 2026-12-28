@@ -58,6 +58,7 @@ component() {
         ball-steer) role=step ;;
         ir-codec) role=codec ;;
         validate-record) role=validate ;;
+        effect-slot) role=effect ;;
         parse-digit|parse-block|parse-cell|layout-width|layout-scan|layout-fixup|layout-coff|layout-image|layout-batch|encode-imm|encode-slot|encode-flow)
             role=${source#*-} ;;
         *) die 'unknown AION component' ;;

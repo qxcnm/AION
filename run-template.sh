@@ -23,7 +23,7 @@ reject() {
 
 cleanup() {
     cd -- "$base"
-    rm -f -- "$work"/{aion-{pack,input,encode,batch,output}.exe,error.json,batches.jsonl,rows.{1..8}.bin,program.ir,second.ir,pair.ir,program.exe,result.bin}
+    rm -f -- "$work"/{aion-{pack,input,encode,batch,output,effects}.exe,error.json,batches.jsonl,rows.{1..8}.bin,program.ir,second.ir,pair.ir,program.exe,result.bin}
     rmdir -- "$work"
 }
 
@@ -34,10 +34,13 @@ PINS
 }
 
 trap 'fail "runner failed"' ERR
-if [[ ${1:-} == --many ]]; then many=1; shift; fi
+effects=0
+if [[ ${1:-} == --effects ]]; then effects=1; shift
+elif [[ ${1:-} == --many ]]; then many=1; shift
+fi
 pair=0
 if [[ ${1:-} == --pair ]]; then pair=1; shift; fi
-(( $# == 1 + pair )) || fail 'usage: bash run.sh [--many] source.aion | --pair first.aion second.aion' 2
+(( $# == 1 + pair )) || fail 'usage: bash run.sh [--many | --effects] (source.aion | --pair first.aion second.aion)' 2
 sources=()
 for file in "$@"; do
     if ((pair)); then context="\"program\":$((${#sources[@]} + 1)),"; fi
@@ -50,7 +53,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 base=$PWD
 work=$(mktemp -d aion-run-XXXXXX)
 trap cleanup EXIT
-for tool in aion-{pack,input,encode,batch,output}.exe; do
+for tool in aion-{pack,input,encode,batch,output,effects}.exe; do
     [[ -f $tool && ! -L $tool ]] || fail 'missing or invalid tool'
     dd if="$tool" of="$work/$tool" bs=65537 count=1 status=none
 done
@@ -58,12 +61,21 @@ cd -- "$work"
 check_tools
 
 stage=source
+frame=program.ir
 if ((pair)); then context='"program":1,'; fi
 timeout 7s ./aion-pack.exe < "$source_path" > program.ir 2> error.json || reject "$?"
 if ((pair)); then
     context='"program":2,'
     timeout 7s ./aion-pack.exe < "${sources[1]}" > second.ir 2> error.json || reject "$?"
     context=
+    frame=pair.ir
+    { printf '\002'; dd if=program.ir status=none; dd if=second.ir status=none; } > pair.ir
+fi
+if ((effects)); then
+    stage=effects
+    report=$(timeout 7s ./aion-effects.exe < "$frame") || fail 'slot analysis failed'
+    printf '%s\n' "$report"
+    exit 0
 fi
 stage=input
 if ((many)); then
@@ -108,15 +120,13 @@ encode() {
     count=$((count + n))
     code+=${hex%??}
 }
-count=0 code= frame=program.ir
+count=0 code=
 if ((pair)); then context='"program":1,'; fi
 encode program.ir
 if ((pair)); then
     context='"program":2,'
     encode second.ir
     context=
-    frame=pair.ir
-    { printf '\002'; dd if=program.ir status=none; dd if=second.ir status=none; } > pair.ir
 fi
 code+=c3
 length=$((${#code} / 2))

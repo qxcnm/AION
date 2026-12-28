@@ -11,12 +11,15 @@ const { kernel, irCandidates, layoutKernels, kernels } = require('./audit.cjs');
 function build(mode = 'check') {
   assert.equal(process.platform, 'win32');
   assert.equal(process.arch, 'x64');
-  assert.ok(['check', 'layout', 'encode', 'compile', 'pack', 'object', 'batch', 'input', 'output'].includes(mode), 'unknown native tool');
+  assert.ok(['check', 'layout', 'encode', 'compile', 'pack', 'object', 'batch', 'input', 'output', 'effects'].includes(mode), 'unknown native tool');
   const groups = [['codec', 'validate']];
   const options = ['-nostdlib', '-Wl,--entry=start', '-s'];
   if (mode === 'input' || mode === 'output') {
     groups[0] = [mode === 'input' ? 'digit' : 'codec'];
     options.push(`-DAION_${mode.toUpperCase()}`);
+  } else if (mode === 'effects') {
+    groups.push(['effect']);
+    options.push('-DAION_EFFECTS');
   } else if (mode === 'pack') {
     groups.push(['digit', 'block', 'cell']);
     options.push('-DAION_PACK');
@@ -58,7 +61,7 @@ function build(mode = 'check') {
 
 if (require.main === module) {
   const args = process.argv.slice(2);
-  const modes = ['--layout', '--encode', '--compile', '--pack', '--object', '--batch', '--input', '--output'];
+  const modes = ['--layout', '--encode', '--compile', '--pack', '--object', '--batch', '--input', '--output', '--effects'];
   assert.ok(!args.length || (args.length === 1 && modes.includes(args[0])),
     `usage: node build-check.cjs [${modes.join(' | ')}]`);
   console.log(build(args.length ? args[0].slice(2) : 'check'));

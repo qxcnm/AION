@@ -58,23 +58,12 @@ static DWORD checked_length(uint32_t count) {
     return length;
 }
 
-static DWORD batch_offset(DWORD size) {
-    if (!size || input[0] != 2) return 0;
-    if (size < 1 + 2 * (HEADER + WIDTH + CRC) || size > 1 + 2 * MAX_BYTES) fail(2, "invalid pair size", 0);
-    batch_program = 1;
-    const BYTE *frame = input + 1;
-    DWORD split = 1 + HEADER + WIDTH * frame[5] + CRC;
-    if (split > size || split > 1 + MAX_BYTES) fail(2, "invalid first frame length", 0);
-    uint32_t count = check_frame(frame, split - 1);
-    decode(frame, count);
-    validate(count);
+static void first_component(uint32_t count) {
     layout(count);
     encode(count);
     // Branches to the first ret now land on the second set, at the same byte offset.
     first_size = checked_length(count) - 1;
     for (DWORD i = 0; i < first_size; ++i) first[i] = code[i];
-    batch_program = 2;
-    return split;
 }
 
 static void emit_program(uint32_t count) {

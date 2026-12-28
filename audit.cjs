@@ -16,9 +16,9 @@ function kernel(name) {
   if (name === 'validate') return validatorSource();
   const layout = layoutKernels.includes(name) || ['coff', 'image', 'batch'].includes(name);
   const parser = name === 'digit' || name === 'block' || name === 'cell';
-  if (!layout && !kernels.includes(name) && !parser) throw new Error('unknown component');
+  if (!layout && !kernels.includes(name) && !parser && name !== 'effect') throw new Error('unknown component');
   const prefix = parser ? 'parse' : layout ? 'layout' : 'encode';
-  const file = path.join(__dirname, `${prefix}-${name}.aion`);
+  const file = path.join(__dirname, name === 'effect' ? 'effect-slot.aion' : `${prefix}-${name}.aion`);
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error(`invalid encoder: ${name}`);
   return fs.readFileSync(file, 'latin1');

@@ -4,7 +4,7 @@ extern uint32_t aion_coff(uint32_t state[8]);
 
 static const char symbol_names[][NAME_BYTES] = {
     "aion_step", "aion_init", "aion_tick", "aion_codec", "aion_validate", "aion_digit", "aion_block",
-    "aion_cell", "aion_width", "aion_scan", "aion_fixup", "aion_imm", "aion_slot", "aion_flow", "aion_coff", "aion_image", "aion_batch"
+    "aion_cell", "aion_width", "aion_scan", "aion_fixup", "aion_imm", "aion_slot", "aion_flow", "aion_coff", "aion_image", "aion_batch", "aion_effect"
 };
 static DWORD component_index;
 

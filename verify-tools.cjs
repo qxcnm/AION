@@ -16,17 +16,17 @@ const components = {
   'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell',
   'layout-width': 'width', 'layout-scan': 'scan', 'layout-fixup': 'fixup',
   'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
-  'layout-coff': 'coff', 'layout-image': 'image', 'layout-batch': 'batch',
+  'layout-coff': 'coff', 'layout-image': 'image', 'layout-batch': 'batch', 'effect-slot': 'effect',
 };
 const names = Object.keys(components);
 const recipes = {
   pack: ['PACK'], check: [], layout: ['LAYOUT'], encode: ['LAYOUT', 'ENCODE'],
   compile: ['LAYOUT', 'ENCODE', 'COMPILE'], batch: ['LAYOUT', 'ENCODE', 'COMPILE', 'BATCH'],
-  input: ['INPUT'], output: ['OUTPUT'], object: ['LAYOUT', 'ENCODE', 'COMPILE', 'OBJECT'],
+  input: ['INPUT'], output: ['OUTPUT'], effects: ['EFFECTS'], object: ['LAYOUT', 'ENCODE', 'COMPILE', 'OBJECT'],
 };
 const tools = Object.keys(recipes).map(mode => `aion-${mode}.exe`);
 const sources = ['native-build.sh', 'build-tools.sh', 'check-ir.c', 'flat-source.h', 'decimal.h', 'rows.h',
-  'pe-image.h', 'integer-pe.h', 'batch-pe.h', 'step-coff.h',
+  'pe-image.h', 'integer-pe.h', 'batch-pe.h', 'effects.h', 'step-coff.h',
   ...names.map(name => `${name}.aion`)];
 const files = [...names.map(name => `${name}.obj`), ...tools];
 const fixture = name => fs.readFileSync(path.join(__dirname, name + '.aion'), 'latin1');
@@ -48,6 +48,7 @@ function reference() {
       const selected = names.filter(name => {
         if (mode === 'input') return name === 'parse-digit';
         if (mode === 'output') return name === 'ir-codec';
+        if (name === 'effect-slot') return mode === 'effects';
         if (name === 'layout-coff') return mode === 'object';
         if (name === 'layout-image') return mode === 'compile';
         if (name === 'layout-batch') return mode === 'batch';
@@ -101,6 +102,7 @@ exec bash build-tools.sh "$1"`;
 }
 
 function checkSuite(dir) {
+  const { expectedEffects } = require('./verify-effects.cjs');
   const options = { cwd: dir, windowsHide: true, timeout: 8000, killSignal: 'SIGKILL', maxBuffer: 8192,
     env: { SystemRoot: process.env.SystemRoot, PATH: path.join(process.env.SystemRoot, 'System32') } };
   function run(mode, input, status = 0) {
@@ -126,6 +128,7 @@ function checkSuite(dir) {
       const ir = run('pack', source);
       assert.deepEqual(ir, packIR(source));
       assert.deepEqual(run('check', ir), unpackIR(ir));
+      assert.deepEqual(run('effects', ir), expectedEffects(source));
       const { matched, ...layout } = reports[index];
       assert.equal(matched, true);
       assert.deepEqual(run('layout', ir), layout);
@@ -151,17 +154,18 @@ function checkSuite(dir) {
   const pack = source => run('pack', source);
   const pair = [fixture('ball-steer'), fixture('ball-reflect')];
   const frames = Buffer.concat([Buffer.from([2]), ...pair.map(pack)]);
+  assert.deepEqual(run('effects', frames), expectedEffects(...pair));
   assert.deepEqual(run('batch', frames), buildPair(...pair).image);
   console.log('PASS native steer + reflect pair matches independently encoded PE');
   runPrograms(path.join(dir, 'aion-compile.exe'), pack);
   runBatches(path.join(dir, 'aion-batch.exe'), pack);
   const damaged = packIR(fixture('ball'));
   damaged[7] ^= 1;
-  for (const mode of ['check', 'layout', 'encode', 'object', 'compile', 'batch']) {
+  for (const mode of ['check', 'effects', 'layout', 'encode', 'object', 'compile', 'batch']) {
     assert.match(run(mode, damaged, 2).error, /checksum/);
   }
   assert.match(run('pack', '', 2).error, /1\.\.64/);
-  console.log(`PASS 7 compiler tools x ${examples.length} sources, ${exits.size} verified runs and 7 clean failures`);
+  console.log(`PASS 8 compiler tools x ${examples.length} sources, ${exits.size} verified runs and 8 clean failures`);
   checkAdapters(path.join(dir, 'aion-input.exe'), path.join(dir, 'aion-output.exe'));
   checkPipeline(dir, source => run('batch', pack(source)));
 }

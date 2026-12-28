@@ -248,9 +248,15 @@
 - 只读一次源码并生成 IR，所有批次输入通过后才生成一个 EXE。每批启动前复核工具及整个程序，在独立进程内执行（每批限时 2 秒），核对返回行数。全部成功才输出 `batches`（按批次排列的行数组），失败时只发单条错误 JSON，适用时带一基 `batch`。退出即清理；下一次调用重新读源码。
 - `node verify-run.cjs` 通过旧验收及 8×256 满载、混合大小、批次间源码改动、工具及 EXE 篡改、结果缺行、越界与超时。对同一套五工具和 `eligible.aion`，第 j 批第 i 行 `[i,j%2,64,i%2,65,j,255-i,4294967295-j]`，j=0..3，i=0..255。交替串行 3 轮，含进程启动和 JSON 解析、不计制备，每轮核对 1024 个返回值和 8192 个槽；v37 单批跑 4 次与 v38 多批跑 1 次的中位耗时分别 11.453、8.717 秒（减少 23.9%）。
 
-## 当前：AION v39 / 双组件原生组合
+## AION v39 / 双组件原生组合（`84422e3`）
 
 - `runner=$(node prepare-run.cjs)` 后用 `bash "$runner/run.sh" --pair ball-steer.aion ball-reflect.aion <<< '[[718,359,5,4,16]]'`，返回 350，位置 715/350。可在 `--pair` 前加 `--many`。制备和运行依赖同 v37，更新平台层须重制摘要。每组依次运行两个程序，传递全部 8 槽，后段 `set` 重置累加器，取后段返回值。每段 1..64 条，合计代码限 699 字节（含末尾返回），源码错误标明 `program` 1/2。
 - `aion-batch.exe` 支持单帧和 v16 数量为 2 的流（最多 661 字节），分别核验 CRC、语义和布局。移除首段末尾返回指令，原跳到该处的分支自然到达第二段首指令。初试搬移输入被 GCC 优化成未链接的 `memmove`，改为按偏移直接读两帧。JS 种子分别解析后合并指令重新编码；运行入口分别获取原生编码并按 v37 核验整份 EXE。
 - `node verify-pair.cjs` 对照 256 组转向和反弹的中间、最终状态（32 种掩码），验证换序、重复组件、末尾跳转、128 条短指令、699/700 字节、双帧损坏和跨界跳转。组合 110 条、484 字节、EXE 2048 字节。以该测试的 256 组数据交替串行 3 轮，含启动和 JSON 转换，分开两次运行中位 3087 ms，组合运行 1894 ms。`verify-run`、`verify-check`、`verify-tools`、`verify-platform`、`verify-front`、`verify-ai`、`verify-batch` 通过；`verify-ir` 并行时一次子进程超时，单独按原时限复测通过。命令均为 `node 名称.cjs`。
-- 下一步：验证组合前能否检测组件间的槽读写冲突，先区分必写、可能写、读入和保留，避免把有意的状态传递判成故障。
+
+## 当前：AION v40 / 组合前的状态槽分析
+
+- `runner=$(node prepare-run.cjs)` 后 `bash "$runner/run.sh" --effects ball-steer.aion`，或 `bash "$runner/run.sh" --effects --pair ball-steer.aion ball-reflect.aion`。只分析，不运行目标；`aion-effects.exe`（7680 字节）接收 v39 同款单/双帧。首次从 v39 用 `bash build-tools.sh 旧工具目录名` 过渡一次，新工具支持 `aion_effect` 符号后可直接 `--named`；平台层按 v29 重新制备，制备运行入口依赖同 v37。
+- `effect-slot.aion`（21 条、102 字节）按每槽每条指令反向推导；`effects.h` 合并两条后继并逐步独立复核。`readsInput`/`writeFirst` 代表至少一条路径首次访问为读/写；`mayWrite` 包含 `mustWrite`，`preserves` 为从未写入。组合 `external` 为可能读到初始值；`provided`/`conditional` 为后段可能读入且前段必写/条件写；`mayDiscard`/`mustDiscard` 为可能/一定发生前段写、后段未读即覆盖。按结构路径统计，含不可达分支，仅报告，不自动拒绝；不代替组合的 699 字节限制检查。
+- 转向后反弹 `provided=[2,3,4]`、`conditional=[]`、`mustDiscard=[7]`（有意清空临时槽），反向则 `conditional=[2,3]`。`node verify-effects.cjs` 通过 3072 组单步、8 个单程序及 64 个组合的独立正向路径枚举、实际条件传值、错误组件及损坏帧拒绝。`verify-check`、`verify-front`、`verify-run`、`verify-pair`、`verify-ball-native`、`verify-tools`、`verify-platform` 通过（`node 名称.cjs`），两代各 15 个对象和 10 个 EXE 与参考一致。
+- 下一步：对比保守的结构路径与常量传播。已知 `ball-steer` 清零槽 4，`ball-reflect` 的按键写速分支因此不可达，但当前 `mayDiscard` 仍含槽 2、3。保留原报告对照，实测能否安全排除这类误报。

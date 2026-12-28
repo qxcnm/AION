@@ -4,14 +4,14 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 export LC_ALL=C
 source ./native-build.sh
 
-modes=(pack check layout encode compile batch input output object)
-platform_sources=(build-tools.sh native-build.sh check-ir.c flat-source.h decimal.h rows.h pe-image.h integer-pe.h batch-pe.h step-coff.h)
+modes=(pack check layout encode compile batch input output effects object)
+platform_sources=(build-tools.sh native-build.sh check-ir.c flat-source.h decimal.h rows.h pe-image.h integer-pe.h batch-pe.h effects.h step-coff.h)
 platform_files=("${modes[@]/%/.platform.obj}")
 common=(ir-codec validate-record)
 front=(parse-digit parse-block parse-cell)
 layout=(layout-width layout-scan layout-fixup)
 encoders=(encode-imm encode-slot encode-flow)
-components=("${common[@]}" "${front[@]}" "${layout[@]}" "${encoders[@]}" layout-coff layout-image layout-batch)
+components=("${common[@]}" "${front[@]}" "${layout[@]}" "${encoders[@]}" layout-coff layout-image layout-batch effect-slot)
 
 platform_pin() {
     local sources objects
@@ -28,6 +28,7 @@ build_tool() {
         input) files=(parse-digit); defs=(-DAION_INPUT) ;;
         output) files=(ir-codec); defs=(-DAION_OUTPUT) ;;
         check) ;;
+        effects) files+=(effect-slot); defs=(-DAION_EFFECTS) ;;
         layout) files+=("${layout[@]}"); defs=(-DAION_LAYOUT) ;;
         encode|compile|batch|object)
             files+=("${layout[@]}" "${encoders[@]}")
