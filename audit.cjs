@@ -13,30 +13,44 @@ const forms = {
   gt: ['flow', 10, 11], skipz: ['flow', 11, 8], skipnz: ['flow', 12, 8], ret: ['flow', 13, 1],
 };
 
+const kernels = Object.freeze(['imm', 'slot', 'flow']);
+
 function kernel(name) {
+  if (!kernels.includes(name)) throw new Error('unknown encoder');
   const file = path.join(__dirname, `encode-${name}.aion`);
   const stat = fs.lstatSync(file);
   if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error(`invalid encoder: ${name}`);
   return fs.readFileSync(file, 'latin1');
 }
 
-function candidate(source) {
+function seedRows(name, text) {
+  return batch(kernel(name), text).rows;
+}
+
+function plan(source, groups) {
   const program = parse(source);
   program.push({ op: 'ret', value: 0 });
   const offsets = [0];
   for (const { op } of program) offsets.push(offsets.at(-1) + forms[op][2]);
-  const groups = new Map();
+  const parts = Array(program.length);
   for (const [index, { op, value }] of program.entries()) {
     const [name, id, width] = forms[op];
     const operand = op === 'skipz' || op === 'skipnz'
       ? offsets[index + 1 + value] - offsets[index + 1] : value;
     if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push({ index, width, input: [id, operand] });
+    groups.get(name).push({ parts, index, width, input: [id, operand] });
   }
-  const parts = Array(program.length);
+  return parts;
+}
+
+function candidates(sources, encodeRows) {
+  if (!Array.isArray(sources) || !sources.length || sources.length > 3) throw new RangeError('expected 1..3 programs');
+  const groups = new Map();
+  const programs = sources.map(source => plan(source, groups));
   for (const [name, jobs] of groups) {
-    const { rows } = batch(kernel(name), JSON.stringify(jobs.map(job => job.input)));
-    for (const [i, { index, width, input }] of jobs.entries()) {
+    const rows = encodeRows(name, JSON.stringify(jobs.map(job => job.input)));
+    if (rows.length !== jobs.length) throw new Error(`encoder ${name}: wrong row count`);
+    for (const [i, { parts, index, width, input }] of jobs.entries()) {
       const { result, state } = rows[i];
       if (state[0] !== input[0] || state[1] !== input[1] || state[5] !== width || result !== width) {
         throw new Error(`encoder ${name}: invalid row for instruction ${index + 1}`);
@@ -47,7 +61,11 @@ function candidate(source) {
       parts[index] = words.subarray(0, width);
     }
   }
-  return { instructions: program.length - 1, code: Buffer.concat(parts) };
+  return programs.map(parts => ({ instructions: parts.length - 1, code: Buffer.concat(parts) }));
+}
+
+function candidate(source) {
+  return candidates([source], seedRows)[0];
 }
 
 function audit(source) {
@@ -57,4 +75,4 @@ function audit(source) {
   return { ok: true, instructions, stepBytes: code.length, matched: true };
 }
 
-module.exports = { audit, candidate };
+module.exports = { audit, candidate, candidates, kernel, kernels };

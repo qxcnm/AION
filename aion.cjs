@@ -48,13 +48,13 @@ async function main() {
     console.log(JSON.stringify(audit(await readSource())));
     return;
   }
-  if (action === 'batch' && args.length === 1) {
-    const { batch } = require('./batch.cjs');
-    console.log(JSON.stringify(batch(await readSource(), args[0])));
+  if (['batch', 'rebuild'].includes(action) && args.length === 1) {
+    const runRows = action === 'batch' ? require('./batch.cjs').batch : require('./rebuild.cjs').rebuild;
+    console.log(JSON.stringify(runRows(await readSource(), args[0])));
     return;
   }
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
-    throw new SyntaxError('usage: node aion.cjs check | audit | run [slot0 ... slot7] | batch JSON_ROWS < source.aion');
+    throw new SyntaxError('usage: node aion.cjs check | audit | run [slot0 ... slot7] | batch JSON_ROWS | rebuild JSON_ROWS < source.aion');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {

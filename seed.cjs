@@ -149,11 +149,23 @@ function compile(source, state) {
   return build(source, state).image;
 }
 
-function buildBatch(source) {
+function batchImage(code) {
   const { batchLayout } = require('./batch-layout.cjs');
-  const { program, code } = prepareStep(source);
   const layout = batchLayout(code);
-  return { instructions: program.length, stepBytes: code.length, image: executable(layout.code, layout.extra) };
+  return executable(layout.code, layout.extra);
 }
 
-module.exports = { compile, compileStep, prepareStep, build, buildBatch, MAX_BYTES };
+function buildBatch(source) {
+  const { program, code } = prepareStep(source);
+  return { instructions: program.length, stepBytes: code.length, image: batchImage(code) };
+}
+
+function rebuildBatch(source, candidate) {
+  const expected = compileStep(source);
+  if (!Buffer.isBuffer(candidate) || candidate.length !== expected.length) throw new Error('invalid step length');
+  const step = Buffer.from(candidate);
+  if (!expected.equals(step)) throw new Error('step differs from seed');
+  return batchImage(step);
+}
+
+module.exports = { compile, compileStep, prepareStep, build, buildBatch, rebuildBatch, MAX_BYTES };
