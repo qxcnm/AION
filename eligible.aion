@@ -1,0 +1,16 @@
+set 0
+store 6
+each 0 1 1,2 3 2,4 5 4
+  load $1
+  ifz
+    load $0
+    sub 1
+    gt 63
+    ifz
+      load 6
+      add $2
+      store 6
+    end
+  end
+end
+load 6

@@ -1,0 +1,65 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { build, MAX_BYTES } = require('./seed.cjs');
+
+async function readSource() {
+  if (process.stdin.isTTY) throw new SyntaxError('pipe AION source to stdin');
+  const timeout = setTimeout(() => process.stdin.destroy(new Error('stdin timeout')), 5000);
+  try {
+    let source = '';
+    for await (const chunk of process.stdin) {
+      if (source.length + chunk.length > MAX_BYTES) throw new SyntaxError('expected at most 1024 ASCII bytes');
+      source += chunk.toString('latin1');
+    }
+    return source;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function run(image) {
+  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('requires Windows x64');
+  const cwd = fs.mkdtempSync(path.join(__dirname, 'aion-run-'));
+  const file = path.join(cwd, 'step.exe');
+  try {
+    fs.writeFileSync(file, image, { flag: 'wx' });
+    try {
+      const child = spawnSync(file, [], {
+        cwd, windowsHide: true, stdio: 'ignore', timeout: 2000, killSignal: 'SIGKILL',
+      });
+      if (child.error) throw child.error;
+      if (child.signal || !Number.isInteger(child.status)) throw new Error('missing native result');
+      return child.status >>> 0;
+    } finally {
+      fs.unlinkSync(file);
+    }
+  } finally {
+    fs.rmdirSync(cwd);
+  }
+}
+
+async function main() {
+  const [action, ...args] = process.argv.slice(2);
+  if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
+    throw new SyntaxError('usage: node aion.cjs check | run [slot0 ... slot7] < source.aion');
+  }
+  const state = args.map((arg, index) => {
+    if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {
+      throw new SyntaxError(`slot ${index}: expected decimal u32`);
+    }
+    return Number(arg);
+  });
+  const { program, stepBytes, image } = build(await readSource(), state);
+  const result = { ok: true, instructions: program.length, stepBytes };
+  if (action === 'check') result.expanded = program.map(({ op, value }) => `${op} ${value}`);
+  else result.result = run(image);
+  console.log(JSON.stringify(result));
+}
+
+main().catch(error => {
+  console.log(JSON.stringify({ ok: false, error: error.message, line: error.line, row: error.row }));
+  process.exitCode = error instanceof SyntaxError ? 2 : 1;
+});
