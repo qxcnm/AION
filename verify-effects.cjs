@@ -145,7 +145,7 @@ function verify() {
     }
     analyze(stream.subarray(0, -1), 2);
     analyze(Buffer.concat([stream, Buffer.alloc(1)]), 2);
-    const assembly = ['codec', 'validate', 'effect'].map(name => {
+    const assembly = ['codec', 'validate', 'effect', 'edge'].map(name => {
       const code = compileStep(name === 'effect' ? 'set 0' : kernel(name));
       return `.globl aion_${name}\naion_${name}:\n.byte ${code.join(',')}\n`;
     }).join('');

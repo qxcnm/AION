@@ -11,7 +11,7 @@ common=(ir-codec validate-record)
 front=(parse-digit parse-block parse-cell)
 layout=(layout-width layout-scan layout-fixup)
 encoders=(encode-imm encode-slot encode-flow)
-components=("${common[@]}" "${front[@]}" "${layout[@]}" "${encoders[@]}" layout-coff layout-image layout-batch effect-slot)
+components=("${common[@]}" "${front[@]}" "${layout[@]}" "${encoders[@]}" layout-coff layout-image layout-batch effect-slot effect-edge)
 
 platform_pin() {
     local sources objects
@@ -28,7 +28,7 @@ build_tool() {
         input) files=(parse-digit); defs=(-DAION_INPUT) ;;
         output) files=(ir-codec); defs=(-DAION_OUTPUT) ;;
         check) ;;
-        effects) files+=(effect-slot); defs=(-DAION_EFFECTS) ;;
+        effects) files+=(effect-slot effect-edge); defs=(-DAION_EFFECTS) ;;
         layout) files+=("${layout[@]}"); defs=(-DAION_LAYOUT) ;;
         encode|compile|batch|object)
             files+=("${layout[@]}" "${encoders[@]}")

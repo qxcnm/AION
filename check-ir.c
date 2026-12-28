@@ -22,7 +22,12 @@ static BYTE input[SOURCE_LIMIT + 1];
 enum { NAME_BYTES = sizeof "aion_validate" };
 static BYTE input[NAME_BYTES + MAX_BYTES + 1];
 #elif defined(AION_BATCH) || defined(AION_EFFECTS)
+#ifdef AION_EFFECTS
+static BOOL constants;
+static BYTE input[2 * MAX_BYTES + 4];
+#else
 static BYTE input[2 * MAX_BYTES + 2];
+#endif
 static uint32_t batch_program;
 #else
 static BYTE input[MAX_BYTES + 1];
@@ -389,11 +394,11 @@ static void hex_code(uint32_t size) {
 #endif
 
 #if defined(AION_BATCH) || defined(AION_EFFECTS)
-static DWORD batch_offset(DWORD size) {
-    if (!size || input[0] != 2) return 0;
+static DWORD batch_offset(const BYTE *stream, DWORD size) {
+    if (!size || stream[0] != 2) return 0;
     if (size < 1 + 2 * (HEADER + WIDTH + CRC) || size > 1 + 2 * MAX_BYTES) fail(2, "invalid pair size", 0);
     batch_program = 1;
-    const BYTE *frame = input + 1;
+    const BYTE *frame = stream + 1;
     DWORD split = 1 + HEADER + WIDTH * frame[5] + CRC;
     if (split > size || split > 1 + MAX_BYTES) fail(2, "invalid first frame length", 0);
     uint32_t count = check_frame(frame, split - 1);
@@ -414,7 +419,11 @@ void start(void) {
 #ifdef AION_OBJECT
     size = object_request(size);
 #elif defined(AION_BATCH) || defined(AION_EFFECTS)
-    offset = batch_offset(size);
+#ifdef AION_EFFECTS
+    constants = size >= 2 && input[0] == 'C' && input[1] == '\n';
+    if (constants) offset = 2;
+#endif
+    offset += batch_offset(input + offset, size - offset);
 #endif
     uint32_t count = check_frame(input + offset, size - offset);
     decode(input + offset, count);

@@ -231,7 +231,7 @@ async function checkNamedObjects(file) {
     start: 'init', ball: 'tick', 'ir-codec': 'codec', 'validate-record': 'validate',
     'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell', 'layout-width': 'width',
     'layout-scan': 'scan', 'layout-fixup': 'fixup', 'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
-    'layout-coff': 'coff', 'layout-image': 'image', 'layout-batch': 'batch', 'effect-slot': 'effect',
+    'layout-coff': 'coff', 'layout-image': 'image', 'layout-batch': 'batch', 'effect-slot': 'effect', 'effect-edge': 'edge',
   };
   const request = (name, bytes) => Buffer.concat([Buffer.from(name + '\n'), bytes]);
   for (const [name, role] of Object.entries(roles)) {
@@ -355,7 +355,7 @@ function checkObjects(file) {
       fs.unlinkSync(obj);
     }
   }
-  console.log('PASS COFF: 24 fixtures, one defined symbol, no relocations');
+  console.log('PASS COFF: 25 fixtures, one defined symbol, no relocations');
 }
 
 function checkLengths(file, mode) {

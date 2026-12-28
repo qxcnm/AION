@@ -1,0 +1,21 @@
+set 1
+store 3
+load 0
+gt 10
+ifnz
+  load 1
+  ifz
+    add 3
+    store 3
+  end
+  load 1
+  ifnz
+    load 2
+    gt 0
+    plus 0
+    and 1
+    add 1
+    store 3
+  end
+end
+load 3

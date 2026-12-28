@@ -254,9 +254,15 @@
 - `aion-batch.exe` 支持单帧和 v16 数量为 2 的流（最多 661 字节），分别核验 CRC、语义和布局。移除首段末尾返回指令，原跳到该处的分支自然到达第二段首指令。初试搬移输入被 GCC 优化成未链接的 `memmove`，改为按偏移直接读两帧。JS 种子分别解析后合并指令重新编码；运行入口分别获取原生编码并按 v37 核验整份 EXE。
 - `node verify-pair.cjs` 对照 256 组转向和反弹的中间、最终状态（32 种掩码），验证换序、重复组件、末尾跳转、128 条短指令、699/700 字节、双帧损坏和跨界跳转。组合 110 条、484 字节、EXE 2048 字节。以该测试的 256 组数据交替串行 3 轮，含启动和 JSON 转换，分开两次运行中位 3087 ms，组合运行 1894 ms。`verify-run`、`verify-check`、`verify-tools`、`verify-platform`、`verify-front`、`verify-ai`、`verify-batch` 通过；`verify-ir` 并行时一次子进程超时，单独按原时限复测通过。命令均为 `node 名称.cjs`。
 
-## 当前：AION v40 / 组合前的状态槽分析
+## AION v40 / 组合前的状态槽分析（`da91c6b`）
 
 - `runner=$(node prepare-run.cjs)` 后 `bash "$runner/run.sh" --effects ball-steer.aion`，或 `bash "$runner/run.sh" --effects --pair ball-steer.aion ball-reflect.aion`。只分析，不运行目标；`aion-effects.exe`（7680 字节）接收 v39 同款单/双帧。首次从 v39 用 `bash build-tools.sh 旧工具目录名` 过渡一次，新工具支持 `aion_effect` 符号后可直接 `--named`；平台层按 v29 重新制备，制备运行入口依赖同 v37。
 - `effect-slot.aion`（21 条、102 字节）按每槽每条指令反向推导；`effects.h` 合并两条后继并逐步独立复核。`readsInput`/`writeFirst` 代表至少一条路径首次访问为读/写；`mayWrite` 包含 `mustWrite`，`preserves` 为从未写入。组合 `external` 为可能读到初始值；`provided`/`conditional` 为后段可能读入且前段必写/条件写；`mayDiscard`/`mustDiscard` 为可能/一定发生前段写、后段未读即覆盖。按结构路径统计，含不可达分支，仅报告，不自动拒绝；不代替组合的 699 字节限制检查。
 - 转向后反弹 `provided=[2,3,4]`、`conditional=[]`、`mustDiscard=[7]`（有意清空临时槽），反向则 `conditional=[2,3]`。`node verify-effects.cjs` 通过 3072 组单步、8 个单程序及 64 个组合的独立正向路径枚举、实际条件传值、错误组件及损坏帧拒绝。`verify-check`、`verify-front`、`verify-run`、`verify-pair`、`verify-ball-native`、`verify-tools`、`verify-platform` 通过（`node 名称.cjs`），两代各 15 个对象和 10 个 EXE 与参考一致。
-- 下一步：对比保守的结构路径与常量传播。已知 `ball-steer` 清零槽 4，`ball-reflect` 的按键写速分支因此不可达，但当前 `mayDiscard` 仍含槽 2、3。保留原报告对照，实测能否安全排除这类误报。
+
+## 当前：AION v41 / 跨组件常量传播
+
+- `runner=$(node prepare-run.cjs)` 后运行 `bash "$runner/run.sh" --constants --pair ball-steer.aion ball-reflect.aion`，单程序省略 `--pair` 和第二个文件。`aion-effects.exe`（8704 字节）在 v40 帧前识别 `C` 加 LF，原 `--effects` 保留结构路径对照。首次从 v40 过渡用 `bash build-tools.sh 旧工具目录名`，后续可 `--named`；更新平台层后重制摘要。制备和运行依赖同 v37。
+- `effects.h` 从未知状态开始，按 u32 规则推导每条指令入口处的槽和累加器。合流只保留一致常量，前段出口的槽传到后段。`effect-edge.aion`（18 条、94 字节）选取顺序、跳转或两者，C 独立复核。新增 `exitSlots`（未知为 null）、`unreachable`（从 1 起的展开指令号）。仅用于分析，所有路径仍做完整语法和语义校验；未知值间的关联未追踪。
+- 实测前段清零槽 4 后，后段第 10..14、18..22 条不可达，`mayDiscard` 从 `[2,3,7]` 缩为 `[7]`，单独分析后段时保留两个分支。`node verify-constants.cjs` 核验 120 组分支、算术回绕、合流、末指令、256 组原生小球结果、死分支非法写入与错误组件。`verify-tools`、`verify-platform` 的 26 份报告各核对 256 条具体轨迹，两代 16 个对象和 10 个工具逐字节复现。`verify-effects`、`verify-pair`、`verify-run`、`verify-front`、`verify-check`、`verify-ball-native` 通过（均用 `node 名称.cjs`）。
+- 下一步：在独立实验路径剪除已证实不可达的指令，重算跳转目标，先用原生批处理对比原版和候选的返回值、全部状态及代码大小。

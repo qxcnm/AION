@@ -59,6 +59,7 @@ component() {
         ir-codec) role=codec ;;
         validate-record) role=validate ;;
         effect-slot) role=effect ;;
+        effect-edge) role=edge ;;
         parse-digit|parse-block|parse-cell|layout-width|layout-scan|layout-fixup|layout-coff|layout-image|layout-batch|encode-imm|encode-slot|encode-flow)
             role=${source#*-} ;;
         *) die 'unknown AION component' ;;

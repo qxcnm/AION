@@ -16,7 +16,7 @@ const components = {
   'parse-digit': 'digit', 'parse-block': 'block', 'parse-cell': 'cell',
   'layout-width': 'width', 'layout-scan': 'scan', 'layout-fixup': 'fixup',
   'encode-imm': 'imm', 'encode-slot': 'slot', 'encode-flow': 'flow',
-  'layout-coff': 'coff', 'layout-image': 'image', 'layout-batch': 'batch', 'effect-slot': 'effect',
+  'layout-coff': 'coff', 'layout-image': 'image', 'layout-batch': 'batch', 'effect-slot': 'effect', 'effect-edge': 'edge',
 };
 const names = Object.keys(components);
 const recipes = {
@@ -48,7 +48,7 @@ function reference() {
       const selected = names.filter(name => {
         if (mode === 'input') return name === 'parse-digit';
         if (mode === 'output') return name === 'ir-codec';
-        if (name === 'effect-slot') return mode === 'effects';
+        if (name.startsWith('effect-')) return mode === 'effects';
         if (name === 'layout-coff') return mode === 'object';
         if (name === 'layout-image') return mode === 'compile';
         if (name === 'layout-batch') return mode === 'batch';
@@ -103,6 +103,8 @@ exec bash build-tools.sh "$1"`;
 
 function checkSuite(dir) {
   const { expectedEffects } = require('./verify-effects.cjs');
+  const { checkCoverage } = require('./verify-constants.cjs');
+  const constants = frame => run('effects', Buffer.concat([Buffer.from('C\n'), frame]));
   const options = { cwd: dir, windowsHide: true, timeout: 8000, killSignal: 'SIGKILL', maxBuffer: 8192,
     env: { SystemRoot: process.env.SystemRoot, PATH: path.join(process.env.SystemRoot, 'System32') } };
   function run(mode, input, status = 0) {
@@ -129,6 +131,7 @@ function checkSuite(dir) {
       assert.deepEqual(ir, packIR(source));
       assert.deepEqual(run('check', ir), unpackIR(ir));
       assert.deepEqual(run('effects', ir), expectedEffects(source));
+      checkCoverage([source], constants(ir));
       const { matched, ...layout } = reports[index];
       assert.equal(matched, true);
       assert.deepEqual(run('layout', ir), layout);
@@ -155,6 +158,10 @@ function checkSuite(dir) {
   const pair = [fixture('ball-steer'), fixture('ball-reflect')];
   const frames = Buffer.concat([Buffer.from([2]), ...pair.map(pack)]);
   assert.deepEqual(run('effects', frames), expectedEffects(...pair));
+  const refined = constants(frames);
+  checkCoverage(pair, refined);
+  assert.deepEqual(refined.pair.mayDiscard, [7]);
+  console.log(`PASS ${examples.length + 1} constant reports x 256 concrete traces`);
   assert.deepEqual(run('batch', frames), buildPair(...pair).image);
   console.log('PASS native steer + reflect pair matches independently encoded PE');
   runPrograms(path.join(dir, 'aion-compile.exe'), pack);
