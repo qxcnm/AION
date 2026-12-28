@@ -9,7 +9,9 @@ enum { HEADER = 6, WIDTH = 5, CRC = 4, LIMIT = 64, MAX_BYTES = HEADER + WIDTH * 
 static BYTE input[MAX_BYTES + 1];
 static char output[8192];
 static DWORD used;
+#ifndef AION_LAYOUT
 static const char names[][7] = {"", "set", "add", "sub", "and", "mul", "load", "store", "plus", "shr", "gt", "skipz", "skipnz"};
+#endif
 static struct { uint32_t id, value, target; } records[LIMIT];
 
 static void put(char c) {
@@ -136,32 +138,114 @@ static void validate(uint32_t count) {
     }
 }
 
+#ifdef AION_LAYOUT
+extern uint32_t aion_width(uint32_t state[8]);
+extern uint32_t aion_scan(uint32_t state[8]);
+extern uint32_t aion_fixup(uint32_t state[8]);
+
+static uint32_t offsets[LIMIT + 2], widths[LIMIT + 1], deltas[LIMIT + 1];
+
+static void layout(uint32_t count) {
+    static const BYTE lengths[] = {0, 5, 5, 5, 5, 6, 3, 3, 3, 3, 11, 8, 8, 1};
+    uint32_t expected[LIMIT + 2];
+    expected[0] = 0;
+    for (uint32_t i = 0; i <= count; ++i) {
+        uint32_t id = i == count ? 13 : records[i].id;
+        uint32_t s[8] = {id};
+        widths[i] = aion_width(s);
+        if (s[0] != id || s[1] != widths[i] || widths[i] != lengths[id]) fail(1, "width disagreement", i + 1);
+        expected[i + 1] = expected[i] + lengths[id];
+    }
+
+    // Boundary i is the prefix ending at instruction i-1. The final ret is outside the scan.
+    uint32_t partial[LIMIT + 1], base[9];
+    partial[0] = base[0] = 0;
+    for (uint32_t block = 0; block < 8; ++block) {
+        uint32_t first = block * 8;
+        uint32_t *row = partial + first + 1;
+        uint32_t stop = first + 8 < count ? first + 8 : count;
+        if (first >= count) {
+            base[block + 1] = 0;
+            continue;
+        }
+        for (uint32_t j = 0; j < 8; ++j) row[j] = first + j < count ? widths[first + j] : 0;
+        base[block + 1] = aion_scan(row);
+        if (base[block + 1] != expected[stop] - expected[first]) fail(1, "block size disagreement", first + 1);
+        for (uint32_t j = 0; j < 8; ++j) {
+            uint32_t end = first + j + 1;
+            if (row[j] != expected[end < stop ? end : stop] - expected[first]) fail(1, "prefix disagreement", first + 1);
+        }
+    }
+    if (aion_scan(base + 1) != expected[count]) fail(1, "total size disagreement", 0);
+    for (uint32_t i = 1; i <= 8; ++i) {
+        if (base[i] != expected[8 * i < count ? 8 * i : count]) fail(1, "block offset disagreement", 0);
+    }
+
+    for (uint32_t i = 0; i <= count; ++i) {
+        uint32_t target = i < count ? records[i].target : 0;
+        uint32_t s[8] = {base[i ? (i - 1) / 8 : 0], partial[i], widths[i],
+                         base[target ? (target - 1) / 8 : 0], partial[target], target != 0, 0, 0};
+        uint32_t delta = aion_fixup(s);
+        uint32_t distance = target ? expected[target] - expected[i + 1] : 0;
+        if (s[6] != expected[i] || s[7] != expected[i + 1] || delta != distance) {
+            fail(1, "layout disagreement", i + 1);
+        }
+        offsets[i] = s[6];
+        offsets[i + 1] = s[7];
+        deltas[i] = delta;
+    }
+}
+
+static void list(const uint32_t *values, uint32_t count) {
+    put('[');
+    for (uint32_t i = 0; i < count; ++i) {
+        if (i) put(',');
+        number(values[i]);
+    }
+    put(']');
+}
+#endif
+
 void start(void) {
     DWORD size = read_input();
     uint32_t count = check_frame(size);
     decode(count);
     validate(count);
     text("{\"ok\":true,\"instructions\":"); number(count);
+#ifdef AION_LAYOUT
+    layout(count);
+    text(",\"stepBytes\":"); number(offsets[count + 1]);
+    text(",\"offsets\":"); list(offsets, count + 1);
+    text(",\"widths\":"); list(widths, count + 1);
+    text(",\"branches\":[");
+#else
     text(",\"expanded\":[");
     for (uint32_t i = 0; i < count; ++i) {
         if (i) put(',');
         put('"'); text(names[records[i].id]); put(' '); number(records[i].value); put('"');
     }
     text("],\"branches\":[");
+#endif
     BOOL comma = FALSE;
     for (uint32_t i = 0; i < count; ++i) {
         if (!records[i].target) continue;
         if (comma) put(',');
         text("{\"instruction\":"); number(i + 1);
-        text(",\"target\":"); number(records[i].target + 1); put('}');
+        text(",\"target\":"); number(records[i].target + 1);
+#ifdef AION_LAYOUT
+        text(",\"bytes\":"); number(deltas[i]);
+#endif
+        put('}');
         comma = TRUE;
     }
+#ifndef AION_LAYOUT
     text("],\"version\":1,\"bytes\":"); number(size);
     text(",\"records\":[");
     for (uint32_t i = 0; i < count; ++i) {
         if (i) put(',');
         put('['); number(records[i].id); put(','); number(records[i].value); put(']');
     }
+#endif
     text("]}");
     finish(0);
 }

@@ -7,6 +7,9 @@ const { once } = require('node:events');
 const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { crc32 } = require('node:zlib');
 const { build } = require('./build-check.cjs');
+const { kernel, layouts } = require('./audit.cjs');
+const { compileStep } = require('./seed.cjs');
+const { link } = require('./native.cjs');
 const { packIR, unpackIR, unpackNative } = require('./ir.cjs');
 
 const fixture = name => fs.readFileSync(path.join(__dirname, `${name}.aion`), 'latin1');
@@ -49,7 +52,7 @@ function check(file, input, status = 0, stdin = 'pipe') {
   return reply;
 }
 
-async function pipe(file, data) {
+async function pipe(file, data, expected) {
   const child = spawn(file, [], { ...options, cwd: path.dirname(file) });
   const closed = once(child, 'close');
   const chunks = [];
@@ -63,7 +66,7 @@ async function pipe(file, data) {
   assert.equal(signal, null);
   assert.equal(status, data ? 0 : 1);
   const reply = JSON.parse(Buffer.concat(chunks));
-  if (data) assert.deepEqual(reply, unpackIR(data));
+  if (data) assert.deepEqual(reply, expected);
   else assert.deepEqual(reply, { ok: false, error: 'stdin timeout' });
 }
 
@@ -74,32 +77,97 @@ function edit(frame, index, value) {
   return copy;
 }
 
-async function verify() {
-  const file = build();
+function checkLengths(file) {
+  const ops = ['load 7', 'shr 24', 'mul 3', 'add 7', 'gt 0'];
+  const widths = [3, 3, 6, 5, 11];
+  for (let count = 1; count <= 64; ++count) {
+    const lines = ['set 1'], expected = [5];
+    if (count > 2) {
+      lines.push(`${count % 2 ? 'skipz' : 'skipnz'} ${count - 2}`);
+      expected.push(8);
+    }
+    while (lines.length < count) {
+      const slot = (lines.length + count) % ops.length;
+      lines.push(ops[slot]);
+      expected.push(widths[slot]);
+    }
+    const source = lines.join('\r\n');
+    const result = check(file, packIR(source));
+    const offsets = [0];
+    for (const n of expected) offsets.push(offsets.at(-1) + n);
+    assert.equal(result.instructions, count);
+    assert.deepEqual(result.widths, [...expected, 1]);
+    assert.deepEqual(result.offsets, offsets);
+    const code = compileStep(source);
+    assert.equal(result.stepBytes, code.length);
+    assert.equal(code[offsets[count]], 0xc3);
+    assert.deepEqual(result.branches, count > 2 ? [
+      { instruction: 2, target: count + 1, bytes: code.readInt32LE(9) },
+    ] : []);
+  }
+  console.log('PASS 1..64 instructions, independent widths and seed displacements');
+}
+
+function checkDisagreements(dir) {
+  const input = packIR('set 0\nskipz 1\nload 7');
+  const file = path.join(dir, 'fault.exe');
+  for (const [fault, reason] of [['width', /width disagreement/], ['scan', /block size disagreement/], ['fixup', /layout disagreement/]]) {
+    let assembly = '.text\n';
+    for (const name of ['codec', 'validate', 'width', 'scan', 'fixup']) {
+      const code = compileStep(fault === name ? 'set 0' : kernel(name));
+      assembly += `.globl aion_${name}\naion_${name}:\n.byte ${code.join(',')}\n`;
+    }
+    try {
+      link(dir, 'check-ir.c', 'fault.exe', assembly, ['-nostdlib', '-Wl,--entry=start', '-s', '-DAION_LAYOUT']);
+      assert.match(check(file, input, 1).error, reason);
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  }
+  console.log('PASS incorrect AION width, scan and fixup components rejected without partial output');
+}
+
+async function verify(mode) {
+  const file = build(mode);
   const dir = path.dirname(file);
   const sample = path.join(dir, 'ball.aionir');
   try {
-    assert.deepEqual(fs.readdirSync(dir), ['aion-check.exe']);
+    assert.deepEqual(fs.readdirSync(dir), [`aion-${mode}.exe`]);
     inspect(file);
     const files = ['baseline', 'candidate', 'branch', 'start', 'ball-v2', 'ball', 'eligible', 'encode-imm',
       'encode-slot', 'encode-flow', 'layout-width', 'layout-scan', 'layout-fixup', 'validate-record', 'ir-codec'];
     const dense = ['set 0'];
     for (let i = 62; i; --i) dense.push(`skipz ${i}`);
     dense.push('load 7');
-    for (const source of [...files.map(fixture), 'set 0', 'set 4294967295\n' + 'add 4294967295\n'.repeat(63),
-      'set 0\nskipnz 62\n' + 'gt 0\n'.repeat(62), dense.join('\n')]) {
-      const bytes = packIR(source);
-      const actual = check(file, bytes);
-      assert.deepEqual(actual, unpackIR(bytes));
-      assert.deepEqual(actual, unpackNative(bytes));
+    const sources = [...files.map(fixture), 'set 0', 'set 4294967295\n' + 'add 4294967295\n'.repeat(63),
+      'set 0\nskipnz 62\n' + 'gt 0\n'.repeat(62), dense.join('\n')];
+    const expected = [];
+    if (mode === 'layout') {
+      for (let i = 0; i < sources.length; i += 3) {
+        for (const { matched, ...report } of layouts(sources.slice(i, i + 3))) {
+          assert.equal(matched, true);
+          expected.push(report);
+        }
+      }
+      checkLengths(file);
+      checkDisagreements(dir);
+    } else {
+      for (const source of sources) {
+        const bytes = packIR(source);
+        const report = unpackIR(bytes);
+        assert.deepEqual(report, unpackNative(bytes));
+        expected.push(report);
+      }
     }
-    console.log('PASS 15 fixtures and 4 boundary cases vs host and native unpack');
+    for (const [i, source] of sources.entries()) assert.deepEqual(check(file, packIR(source)), expected[i]);
+    const ball = expected[files.indexOf('ball')];
+    console.log(`PASS ${mode}: 15 fixtures and 4 boundary cases`);
 
     const bytes = packIR(fixture('ball'));
     fs.writeFileSync(sample, bytes, { flag: 'wx' });
     const fd = fs.openSync(sample, 'r');
     try {
-      assert.deepEqual(check(file, undefined, 0, fd), unpackIR(bytes));
+      assert.deepEqual(check(file, undefined, 0, fd), ball);
     } finally {
       fs.closeSync(fd);
     }
@@ -122,7 +190,7 @@ async function verify() {
       assert.match(reply.error, op === 9 ? /shift/ : op < 9 ? /slot/ : /forward skip/);
     }
     assert.match(check(file, undefined, 1, 'ignore').error, /stdin/);
-    await pipe(file, bytes);
+    await pipe(file, bytes, ball);
     await pipe(file);
     console.log('PASS disk, fragmented pipe, timeout, 32 invalid frames and no partial success');
   } finally {
@@ -131,4 +199,4 @@ async function verify() {
   }
 }
 
-verify().catch(error => { console.error(error); process.exitCode = 1; });
+verify('check').then(() => verify('layout')).catch(error => { console.error(error); process.exitCode = 1; });
