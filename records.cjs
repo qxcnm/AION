@@ -95,14 +95,19 @@ function validateRecords(text) {
   return inspectRecords(readJSON(text, MAX_RECORD_BYTES));
 }
 
+function inspectGroups(groups) {
+  return validateGroups(groups, seedValidator).map(({ program, targets }) => {
+    const expanded = program.map(({ op, value }) => `${op} ${value}`);
+    const branches = [];
+    for (const [i, target] of targets.entries()) {
+      if (target !== null) branches.push({ instruction: i + 1, target: target + 1 });
+    }
+    return { ok: true, instructions: program.length, expanded, branches };
+  });
+}
+
 function inspectRecords(records) {
-  const [{ program, targets }] = validateGroups([records], seedValidator);
-  const expanded = program.map(({ op, value }) => `${op} ${value}`);
-  const branches = [];
-  for (const [i, target] of targets.entries()) {
-    if (target !== null) branches.push({ instruction: i + 1, target: target + 1 });
-  }
-  return { ok: true, instructions: program.length, expanded, branches };
+  return inspectGroups([records])[0];
 }
 
 function recordPrograms(text) {
@@ -110,6 +115,6 @@ function recordPrograms(text) {
 }
 
 module.exports = {
-  forms, toRecords, validateRecords, inspectRecords, recordPrograms, validateGroups, validatorSource,
+  forms, toRecords, validateRecords, inspectRecords, inspectGroups, recordPrograms, validateGroups, validatorSource,
   MAX_RECORD_BYTES, MAX_GROUP_BYTES,
 };

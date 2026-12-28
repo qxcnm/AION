@@ -46,17 +46,28 @@ function run(image) {
   }
 }
 
+async function readSources() {
+  const input = await readSource(4096);
+  try {
+    return JSON.parse(input);
+  } catch {
+    throw new SyntaxError('expected a JSON array of AION source strings');
+  }
+}
+
 async function main() {
   const [action, ...args] = process.argv.slice(2);
-  if (action === 'pack-ir' && args.length === 0) {
+  const grouped = args.length === 1 && args[0] === '--batch';
+  if (action === 'pack-ir' && (!args.length || grouped)) {
     if (process.stdout.isTTY) throw new SyntaxError('redirect binary output to a file or pipe');
-    const { packNative } = require('./ir.cjs');
-    process.stdout.write(packNative(await readSource()));
+    const { packNative, packStream } = require('./ir.cjs');
+    process.stdout.write(grouped ? packStream(await readSources()) : packNative(await readSource()));
     return;
   }
-  if (action === 'unpack-ir' && args.length === 0) {
-    const { unpackNative, MAX_IR_BYTES } = require('./ir.cjs');
-    console.log(JSON.stringify(unpackNative(await readBytes(MAX_IR_BYTES, 'bytes'))));
+  if (action === 'unpack-ir' && (!args.length || grouped)) {
+    const { unpackNative, unpackStream, MAX_IR_BYTES, MAX_BATCH_BYTES } = require('./ir.cjs');
+    const bytes = await readBytes(grouped ? MAX_BATCH_BYTES : MAX_IR_BYTES, 'bytes');
+    console.log(JSON.stringify(grouped ? { ok: true, programs: unpackStream(bytes) } : unpackNative(bytes)));
     return;
   }
   if (action === 'records' && args.length === 0) {
@@ -73,14 +84,7 @@ async function main() {
   }
   if (action === 'layouts' && args.length === 0) {
     const { layouts } = require('./audit.cjs');
-    const input = await readSource(4096);
-    let sources;
-    try {
-      sources = JSON.parse(input);
-    } catch {
-      throw new SyntaxError('expected a JSON array of AION source strings');
-    }
-    console.log(JSON.stringify({ ok: true, programs: layouts(sources) }));
+    console.log(JSON.stringify({ ok: true, programs: layouts(await readSources()) }));
     return;
   }
   if (['audit', 'layout'].includes(action) && args.length === 0) {
@@ -98,7 +102,8 @@ async function main() {
     throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | ' +
       'rebuild JSON_ROWS | rebuild-layout JSON_ROWS | rebuild-checked JSON_ROWS < source.aion; ' +
       'node aion.cjs layouts | records | record-layouts < input.json; ' +
-      'node aion.cjs pack-ir < source.aion > program.aionir; node aion.cjs unpack-ir < program.aionir');
+      'node aion.cjs pack-ir < source.aion > program.aionir; node aion.cjs unpack-ir < program.aionir; ' +
+      'node aion.cjs pack-ir --batch < sources.json | node aion.cjs unpack-ir --batch');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {

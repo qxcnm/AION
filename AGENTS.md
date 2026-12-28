@@ -112,8 +112,14 @@
 - Git Bash：`node aion.cjs pack-ir < ball.aion | node aion.cjs unpack-ir`。可把 `pack-ir` 的二进制标准输出重定向到 `.aionir`（已忽略），错误 JSON 走 stderr。文件头为 ASCII `AION`、版本 1 和条数 1..64（各 u8）；每条为 v11 编号 u8 + 操作数 u32 小端；末尾是前面全部字节的 CRC32 小端（本机 Node 24 内置 `node:zlib`）。总长 15..330 字节。解包严格检查版本、长度、校验和，再由固定 AION 校验器与宿主检查语义，输出展开后的指令和目标表。
 - `rebuild-checked` 为同一次重建按源码复用内存快照，小球任务 8 份快照供 15 次候选输入使用，每次重新解包和验证。独立源码与种子复核拦截了重新计算 CRC 后的合法指令替换。14 个程序往返后编码一致：去尾换行、统一 LF 的源码 3145 字节、展开文本 3430、紧凑 JSON 3090、二进制 2465。验收含 330 种截断、330 处单比特错误及 10 种校验和正确的非法数据。
 
-## 当前：AION v15 / 原生记录编解码
+## AION v15 / 原生记录编解码（`5e99842`）
 
 - `pack-ir` 和 `unpack-ir` 用 `ir-codec.aion`（62 条、286 字节）批量转换记录。槽 5 输入 2 或 5，槽 0 起放对应数量的字段或字节；槽 6 传行号，槽 7 与返回值是输出长度 5 或 2，0 表示拒绝。宿主负责文件头、CRC、分组和独立复核；重建快照仍以 v14 方式处理。
-- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs` 通过。含 288 次转换、31 组非法记录、4 组回传故障、15 个程序及 64 条满容量样本；编解码器作为七组件三代重建目标运行通过。v0 五个及 v2 窗口 EXE 与历史一致。
-- 同一 Node 进程交替测 `ball.aion` 打包加解包 3 轮，含语义校验的中位耗时：v14 函数 92 ms、原生转换加宿主复核 249 ms（额外两次原生启动）。下一步将多程序快照按方向合批转换，验证边界与行号隔离，再接入重建。
+- 验收含 288 次转换、31 组非法记录、4 组回传故障、15 个程序及 64 条满容量样本；编解码器作为七组件三代重建目标运行通过。同一 Node 进程交替测 `ball.aion` 打包加解包 3 轮，含语义校验的中位耗时：v14 函数 92 ms、原生转换加宿主复核 249 ms（额外两次原生启动）。
+
+## 当前：AION v16 / 跨程序合批编解码
+
+- Git Bash：`node aion.cjs pack-ir --batch <<< '["set 0","set 1\nadd 2"]' | node aion.cjs unpack-ir --batch`。输入 JSON 限 4096 字节、1..3 个源码字符串，各自遵循原限制。管道格式为数量 u8 + 各自完整的 `.aionir`，最多 991 字节。槽 6 传 `程序下标 × 64 + 行下标`（均从零计），合批转换后逐程序比对，各程序从头独立验证，出错整批拒绝。`ir.cjs` 的 `packMany` / `unpackMany` 分别接收源码数组和独立帧数组。
+- `ball`、`eligible`、`ir-codec` 在同一 Node 进程交替测 3 轮，逐个与合批往返含语义校验的中位耗时 365→137 ms，原生启动 9→3。满载 192 条、991 种截断、计数错误、跨程序同值记录互换及跳转越界均验证。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs` 通过。v0 五个及 v2 窗口 EXE 与历史一致。
+- 下一步：以 v13/v14 为对照，把编解码器作为第八个受校验组件加入三代重建，每代通过本代程序读写记录，保留独立字节复核、边界及故障拦截。

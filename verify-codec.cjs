@@ -24,7 +24,7 @@ mock.method(processes, 'spawnSync', (file, args, opts) => {
   if (index === 0 && fault) fault(child.stdout);
   return child;
 });
-const { packIR, unpackIR, packNative, unpackNative } = require('./ir.cjs');
+const { packIR, unpackIR, packNative, unpackNative, packMany, unpackMany, packStream, unpackStream } = require('./ir.cjs');
 const { batch } = require('./batch.cjs');
 
 const requests = [], expected = [];
@@ -93,6 +93,55 @@ try {
   assert.throws(() => unpackNative(sample), /response mismatch/);
   assert.deepEqual(calls, Array(4).fill('codec'));
   console.log('PASS malformed frames, invalid semantics and four native response faults blocked');
+
+  fault = undefined;
+  calls.length = 0;
+  const sources = ['ball', 'eligible', 'ir-codec'].map(fixture);
+  const single = sources.map(source => unpackNative(packNative(source)));
+  assert.equal(calls.length, 9);
+  calls.length = 0;
+  const frames = packMany(sources);
+  assert.deepEqual(frames, sources.map(packIR));
+  assert.deepEqual(unpackMany(frames), single);
+  assert.deepEqual(calls, ['codec', 'codec', 'validator']);
+  assert.deepEqual(unpackMany(frames.toReversed()), single.toReversed());
+  console.log('PASS 3 programs: 9 -> 3 launches, independent files and reversed order');
+
+  const full = ['set 1\nskipnz 62\n' + 'gt 0\n'.repeat(62), 'set 0\n' + 'add 4294967295\n'.repeat(63),
+    'set 0\n' + 'store 7\n'.repeat(63)];
+  const stream = packStream(full);
+  assert.equal(stream.length, 991);
+  assert.deepEqual(stream, Buffer.concat([Buffer.from([3]), ...full.map(packIR)]));
+  assert.deepEqual(unpackStream(stream), full.map(source => unpackIR(packIR(source))));
+  calls.length = 0;
+  for (let i = 0; i < stream.length; ++i) assert.throws(() => unpackStream(stream.subarray(0, i)), SyntaxError);
+  for (const count of [0, 1, 2, 4, 255]) {
+    const bad = Buffer.from(stream);
+    bad[0] = count;
+    assert.throws(() => unpackStream(bad), SyntaxError);
+  }
+  for (const bad of [[], Array(4).fill('set 1'), ['set 1', 'set 0\nskipz 1', 'set 2']]) {
+    assert.throws(() => packMany(bad), SyntaxError);
+  }
+  const damagedStream = Buffer.from(stream);
+  damagedStream[1 + 330 + 7] ^= 1;
+  assert.throws(() => unpackStream(damagedStream), { program: 2, message: /checksum/ });
+  assert.deepEqual(calls, []);
+  console.log('PASS 192 records, 991 truncations, count errors and damaged middle frame before launch');
+
+  const duplicates = ['set 1', 'set 1', 'set 0'];
+  fault = bytes => bytes.copy(bytes, 36, 0, 36);
+  for (const run of [() => packMany(duplicates), () => unpackMany(duplicates.map(packIR))]) {
+    assert.throws(run, { program: 2, row: 1, message: /response mismatch/ });
+  }
+  assert.deepEqual(calls.splice(0), ['codec', 'codec']);
+  fault = undefined;
+  const badSkip = Buffer.from(sample);
+  badSkip[11] = 11;
+  badSkip.writeUInt32LE(crc32(badSkip.subarray(0, -4)), badSkip.length - 4);
+  assert.throws(() => unpackMany([sample, badSkip, sample]), { program: 2, row: 2, message: /forward skip/ });
+  assert.deepEqual(calls, ['codec', 'validator']);
+  console.log('PASS identical rows swapped across programs and cross-program skip rejected');
 } finally {
   mock.restoreAll();
 }
@@ -108,3 +157,27 @@ assert.deepEqual(reply.rows[0].state.slice(0, 5), [1, 120, 86, 52, 18]);
 assert.equal(reply.rows[1].state[1], 0x12345678);
 assert.equal(reply.rows[3].state[1], 0x80000000);
 console.log('PASS codec as three-generation rebuild target on restricted PATH');
+
+function streamCLI(action, input, status = 0) {
+  const child = spawn(process.execPath, ['aion.cjs', action, '--batch'], {
+    cwd: __dirname, input, timeout: 12000, windowsHide: true, killSignal: 'SIGKILL',
+    env: { SystemRoot: process.env.SystemRoot, PATH: path.join(process.env.SystemRoot, 'System32') },
+  });
+  if (child.error) throw child.error;
+  assert.equal(child.status, status, child.stderr.toString());
+  return child;
+}
+const pair = ['set 0', 'set 4294967295\nshr 31'];
+const bytes = streamCLI('pack-ir', JSON.stringify(pair)).stdout;
+assert.deepEqual(bytes, Buffer.concat([Buffer.from([2]), ...pair.map(packIR)]));
+const result = JSON.parse(streamCLI('unpack-ir', bytes).stdout);
+assert.deepEqual(result.programs.map(p => p.expanded), pair.map(s => s.split('\n')));
+const invalid = streamCLI('pack-ir', JSON.stringify([...pair, 'set 0\nload 8']), 2);
+assert.equal(invalid.stdout.length, 0);
+assert.equal(JSON.parse(invalid.stderr).program, 3);
+for (const input of [bytes.subarray(0, 16), Buffer.concat([bytes, Buffer.alloc(1)]), Buffer.alloc(992)]) {
+  const error = JSON.parse(streamCLI('unpack-ir', input, 2).stdout);
+  assert.equal(error.programs, undefined);
+  assert.equal(error.ok, false);
+}
+console.log('PASS batch pipes: no partial output for invalid source, missing frame, trailing or oversized data');
