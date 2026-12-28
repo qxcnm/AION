@@ -27,13 +27,24 @@ async function verify() {
     assert.equal(stdout.toString().trimEnd().split('\n').length, 1);
     const result = JSON.parse(stdout);
     assert.equal(result.ok, expected === 0);
-    if (expected) assert.equal(result.rows, undefined);
+    if (expected) {
+      assert.equal(result.rows, undefined);
+      assert.equal(result.batches, undefined);
+    }
     assert.deepEqual(fs.readdirSync(dir).sort(), names);
     return result;
   }
   function run(text, rows, status = 0, name = 'sample.aion') {
     fs.writeFileSync(source, text);
     const p = spawnSync('bash', [...args, name], { ...options, input: rows });
+    if (p.error) throw p.error;
+    return reply(p.status, p.stdout, p.stderr, status);
+  }
+  function many(text, input, status = 0) {
+    fs.writeFileSync(source, text);
+    const p = spawnSync('bash', [...args, '--many', 'sample.aion'], {
+      ...options, input, timeout: 90000, maxBuffer: 8 * 33000,
+    });
     if (p.error) throw p.error;
     return reply(p.status, p.stdout, p.stderr, status);
   }
@@ -94,14 +105,56 @@ async function verify() {
     console.log('PASS five tool mutations, eight image changes before launch and lost result rejected');
 
     fs.writeFileSync(script, clean);
-    const child = spawn('bash', [...args, 'sample.aion'], options);
-    const out = [], errors = [];
-    child.stdout.on('data', chunk => out.push(chunk));
-    child.stderr.on('data', chunk => errors.push(chunk));
-    const [status] = await once(child, 'close');
-    const timeout = reply(status, Buffer.concat(out), Buffer.concat(errors), 1);
-    assert.equal(timeout.stage, 'input');
-    assert.match(timeout.error, /timeout/);
+    const maximum = many('set 4294967295', (full + '\r\n').repeat(8));
+    const row = { result: 0xffffffff, state: Array(8).fill(0xffffffff) };
+    assert.deepEqual(maximum, { ok: true, instructions: 1, stepBytes: 6, batches: Array(8).fill(Array(256).fill(row)) });
+    const program = fixture('ball-reflect');
+    const groups = ['[[718,359,5,4]]', '[[360,180,5,4],[715,356,5,4]]', '[[]]'];
+    const expected = groups.map(data => batch(program, data).rows);
+    const mixed = groups.join('\n');
+    assert.deepEqual(many(program, mixed), { ok: true, instructions: 64, stepBytes: 290, batches: expected });
+    assert.deepEqual(many(program, groups[0]).batches, [expected[0]]);
+    console.log('PASS 8 x 256 rows, CRLF, final line without LF, varying sizes and independent states');
+
+    inject('stage=compile', 'exit 92');
+    const invalid = many(baseline, '[[1]]\n[[2],[3,4294967296]]', 2);
+    assert.deepEqual([invalid.stage, invalid.batch, invalid.row, invalid.slot], ['input', 2, 2, 1]);
+    assert.equal(many(baseline, '[[1]]\n\n[[2]]', 2).batch, 2);
+    assert.equal(many(baseline, '[[1]]\n'.repeat(9), 2).batch, 9);
+    assert.equal(many(baseline, full + ' ', 2).batch, 1);
+    for (const data of ['', '[[1]]\0\n[[2]]', (full + '\r\n').repeat(8) + 'x']) {
+      assert.equal(many(baseline, data, 2).stage, 'input');
+    }
+    console.log('PASS all inputs checked before compilation, batch/row/slot location and byte limits');
+
+    inject('results+=(', `if ((i == 1)); then printf 'set 3' > "$source_path"; fi`);
+    assert.deepEqual(many(program, mixed).batches, expected);
+    assert.equal(fs.readFileSync(source, 'utf8'), 'set 3');
+    fs.writeFileSync(script, clean);
+    assert.equal(many('set 3', '[[]]').batches[0][0].result, 3);
+    for (const [file, error] of [['program.exe', 'batch image mismatch'], ['aion-output.exe', 'tool integrity mismatch']]) {
+      inject('results+=(', `if ((i == 1)); then printf x >> ${file}; fi`);
+      const guarded = fs.readFileSync(script, 'utf8').replace('stage=execute', 'if ((i == 2)); then exit 91; fi; stage=execute');
+      fs.writeFileSync(script, guarded);
+      const failure = many(program, mixed, 1);
+      assert.deepEqual([failure.stage, failure.batch, failure.error], ['verify', 2, error]);
+    }
+    inject('[[ $(wc -c < result.bin)', 'if ((i == 2)); then : > result.bin; fi');
+    const missing = many(program, mixed, 1);
+    assert.deepEqual([missing.stage, missing.batch, missing.error], ['execute', 2, 'result count mismatch']);
+    console.log('PASS one source snapshot per call, second-batch mutations and missing result rejected atomically');
+
+    fs.writeFileSync(script, clean);
+    for (const flags of [[], ['--many']]) {
+      const child = spawn('bash', [...args, ...flags, 'sample.aion'], options);
+      const out = [], errors = [];
+      child.stdout.on('data', chunk => out.push(chunk));
+      child.stderr.on('data', chunk => errors.push(chunk));
+      const [status] = await once(child, 'close');
+      const timeout = reply(status, Buffer.concat(out), Buffer.concat(errors), 1);
+      assert.equal(timeout.stage, 'input');
+      assert.match(timeout.error, /timeout|timed out/);
+    }
     console.log('PASS stalled input times out, no scratch files after success or failure');
   } finally {
     remove(cwd, ['sample.aion']);
