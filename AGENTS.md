@@ -102,9 +102,14 @@
 - `node aion.cjs record-layouts <<< '[[[1,0],[11,1],[7,2]],[[1,0],[12,2],[10,5],[9,6]]]'` 分别跳过 3、14 字节。标准输入限 4096 字节，1..3 个程序，各 1..64 条。每程序从零计位置，槽 7 携带程序号。合批校验回传的身份、判定及目标，全部通过才将槽 4 交给布局和编码。仅运行固定组件，候选字节作数据；还原的文本仅供种子独立比对。
 - 满载 192 条、跨程序相同记录错位、合法范围内的错误目标和各位置越界拒绝均实测。小球、筛选器和校验器的数字与文本布局报告一致。
 
-## 当前：AION v13 / 七组件受校验重建
+## AION v13 / 七组件受校验重建（`d2a222e`）
 
 - `node aion.cjs rebuild-checked '[[360,180,5,4],[585,360,5,4],[720,0,5,4,6,0,4294967295]]' < ball.aion`。保留 v7、v10 对照。七组件按 3+3+1 分组，当前代的 `validate-record.aion` 校验下一代编码器、布局器及校验器自身，目标索引由槽 4 提供。Node.js 仍承担种子、文本解析和展开、调度、拼接、PE 及独立复核。
-- 实测对应组件跨代 EXE 逐字节相同。小球 21 个组件文件、56 次组件启动及 1 次目标启动，核对 630 条校验输入，结果 184、356、4。六处注入故障均在下一次启动前被拦截。与六组件路径交替 3 轮，CLI 中位 3041→4572 ms，故保留基线。校验器自身作为目标在受限 PATH 下通过。
-- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs` 通过。v0 五个及 v2 窗口 EXE 与历史一致。
-- 下一步：实验将已展开记录存为定宽数据供各代复用，先验往返、截断拒绝、版本和长度边界，测量实际体积。继续保留源码独立比对与执行前检查。
+- 实测对应组件跨代 EXE 逐字节相同。小球 21 个组件文件、56 次组件启动及 1 次目标启动，核对 630 条校验输入，结果 184、356、4。六处注入故障均在下一次启动前被拦截。与六组件路径交替 3 轮，CLI 中位 3041→4572 ms。校验器自身作为目标在受限 PATH 下通过。
+
+## 当前：AION v14 / 定宽中间表示 v1
+
+- Git Bash：`node aion.cjs pack-ir < ball.aion | node aion.cjs unpack-ir`。可把 `pack-ir` 的二进制标准输出重定向到 `.aionir`（已忽略），错误 JSON 走 stderr。文件头为 ASCII `AION`、版本 1 和条数 1..64（各 u8）；每条为 v11 编号 u8 + 操作数 u32 小端；末尾是前面全部字节的 CRC32 小端（本机 Node 24 内置 `node:zlib`）。总长 15..330 字节。解包严格检查版本、长度、校验和，再由固定 AION 校验器与宿主检查语义，输出展开后的指令和目标表。
+- `rebuild-checked` 为同一次重建按源码复用内存快照，小球任务 8 份快照供 15 次候选输入使用，每次重新解包和验证。独立源码与种子复核拦截了重新计算 CRC 后的合法指令替换。14 个程序往返后编码一致：去尾换行、统一 LF 的源码 3145 字节、展开文本 3430、紧凑 JSON 3090、二进制 2465。验收含 330 种截断、330 处单比特错误及 10 种校验和正确的非法数据。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs` 通过。v0 五个及 v2 窗口 EXE 与历史一致。
+- 下一步：用 AION 读写定宽记录本身，独立验证跨字节与高位、非法编号和截断；继续保留宿主校验及执行前比对。

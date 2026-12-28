@@ -5,19 +5,24 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { build, MAX_BYTES } = require('./seed.cjs');
 
-async function readSource(limit = MAX_BYTES) {
-  if (process.stdin.isTTY) throw new SyntaxError('pipe AION source to stdin');
+async function readBytes(limit, unit) {
+  if (process.stdin.isTTY) throw new SyntaxError('pipe input to stdin');
   const timeout = setTimeout(() => process.stdin.destroy(new Error('stdin timeout')), 5000);
   try {
-    let source = '';
+    const input = Buffer.alloc(limit);
+    let size = 0;
     for await (const chunk of process.stdin) {
-      if (source.length + chunk.length > limit) throw new SyntaxError(`expected at most ${limit} ASCII bytes`);
-      source += chunk.toString('latin1');
+      if (size + chunk.length > limit) throw new SyntaxError(`expected at most ${limit} ${unit}`);
+      size += chunk.copy(input, size);
     }
-    return source;
+    return input.subarray(0, size);
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function readSource(limit = MAX_BYTES) {
+  return (await readBytes(limit, 'ASCII bytes')).toString('latin1');
 }
 
 function run(image) {
@@ -43,6 +48,17 @@ function run(image) {
 
 async function main() {
   const [action, ...args] = process.argv.slice(2);
+  if (action === 'pack-ir' && args.length === 0) {
+    if (process.stdout.isTTY) throw new SyntaxError('redirect binary output to a file or pipe');
+    const { packIR } = require('./ir.cjs');
+    process.stdout.write(packIR(await readSource()));
+    return;
+  }
+  if (action === 'unpack-ir' && args.length === 0) {
+    const { unpackIR, MAX_IR_BYTES } = require('./ir.cjs');
+    console.log(JSON.stringify(unpackIR(await readBytes(MAX_IR_BYTES, 'bytes'))));
+    return;
+  }
   if (action === 'records' && args.length === 0) {
     const { validateRecords, MAX_RECORD_BYTES } = require('./records.cjs');
     console.log(JSON.stringify(validateRecords(await readSource(MAX_RECORD_BYTES))));
@@ -81,7 +97,8 @@ async function main() {
   if (!['check', 'run'].includes(action) || (action === 'check' && args.length) || args.length > 8) {
     throw new SyntaxError('usage: node aion.cjs check | audit | layout | run [slot0 ... slot7] | batch JSON_ROWS | ' +
       'rebuild JSON_ROWS | rebuild-layout JSON_ROWS | rebuild-checked JSON_ROWS < source.aion; ' +
-      'node aion.cjs layouts | records | record-layouts < input.json');
+      'node aion.cjs layouts | records | record-layouts < input.json; ' +
+      'node aion.cjs pack-ir < source.aion > program.aionir; node aion.cjs unpack-ir < program.aionir');
   }
   const state = args.map((arg, index) => {
     if (!/^(0|[1-9][0-9]{0,9})$/.test(arg) || Number(arg) > 0xffffffff) {
@@ -99,6 +116,7 @@ async function main() {
 }
 
 main().catch(error => {
-  console.log(JSON.stringify({ ok: false, error: error.message, program: error.program, line: error.line, row: error.row }));
+  const report = process.argv[2] === 'pack-ir' ? console.error : console.log;
+  report(JSON.stringify({ ok: false, error: error.message, program: error.program, line: error.line, row: error.row }));
   process.exitCode = error instanceof SyntaxError ? 2 : 1;
 });

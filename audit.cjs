@@ -128,8 +128,8 @@ function placedCandidates(sources, runRows) {
   return placeAndEncode(prepare(sources), runRows);
 }
 
-function checkedCandidates(sources, runRows) {
-  const records = parseSources(sources).map(toRecords);
+function checkedCandidates(sources, runRows, readRecords) {
+  const records = readRecords ? sources.map(readRecords) : parseSources(sources).map(toRecords);
   const programs = validateGroups(records, input => runRows('validate', input));
   return placeAndEncode(programs.map(withReturn), runRows).outputs;
 }

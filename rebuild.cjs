@@ -68,8 +68,15 @@ function rebuildLayout(source, text) {
 }
 
 function rebuildChecked(source, text) {
+  const { packIR, decodeIR } = require('./ir.cjs');
   const components = [...kernels, ...layoutKernels, 'validate'];
-  return { ...chain(source, text, components, checkedCandidates), components };
+  const snapshots = new Map();
+  function readRecords(source) {
+    if (!snapshots.has(source)) snapshots.set(source, packIR(source));
+    return decodeIR(snapshots.get(source));
+  }
+  const compile = (group, run) => checkedCandidates(group, run, readRecords);
+  return { ...chain(source, text, components, compile), components };
 }
 
 module.exports = { rebuild, rebuildLayout, rebuildChecked };
