@@ -122,9 +122,14 @@
 - Git Bash：`node aion.cjs pack-ir --batch <<< '["set 0","set 1\nadd 2"]' | node aion.cjs unpack-ir --batch`。输入 JSON 限 4096 字节、1..3 个源码字符串，各自遵循原限制。管道格式为数量 u8 + 各自完整的 `.aionir`，最多 991 字节。槽 6 传 `程序下标 × 64 + 行下标`（均从零计），合批转换后逐程序比对，各程序从头独立验证，出错整批拒绝。`ir.cjs` 的 `packMany` / `unpackMany` 分别接收源码数组和独立帧数组。
 - `ball`、`eligible`、`ir-codec` 在同一 Node 进程交替测 3 轮，逐个与合批往返含语义校验的中位耗时 365→137 ms，原生启动 9→3。满载 192 条、991 种截断、计数错误、跨程序同值记录互换及跳转越界均验证。
 
-## 当前：AION v17 / 八组件受校验重建
+## AION v17 / 八组件受校验重建（`27015da`）
 
 - `node aion.cjs rebuild-ir '[[360,180,5,4],[585,360,5,4],[720,0,5,4,6,0,4294967295]]' < ball.aion`。输入为源码。编码器、布局器、校验器和编解码器按 3+3+2 分组；每代用本代 `codec` 写入和读回每组记录，再校验、布局、编码。每次转换对照宿主，执行前复核完整 EXE。Node.js 仍负责源码展开、种子、文件头与 CRC、调度、拼接、PE 及独立复核。`rebuild-checked` 保留七组件快照对照。
 - 小球实测 3 代共 24 份组件文件，对应 EXE 逐字节一致；754 条记录逐项核对写、读、校验三段输入，70 次组件调用和 1 次目标启动，返回 184、356、4。7 处注入故障均在下一次启动前拦截。编解码器自身作为最终目标在受限 PATH 下运行通过。上述输入两路径交替 3 轮，含 CLI 启动、输出解析的中位耗时 2057→2502 ms。
-- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs && node verify-rebuild-ir.cjs` 通过。v0 五个及 v2 窗口 EXE 与历史一致。
-- 下一步：先把编解码与校验组合为独立的 Windows x64 `.aionir` 检查工具。用固定、限长的输入输出，数据只作检查。在无 Node.js 路径下运行，与现有验收交叉比对，再考虑原生编译驱动。
+
+## 当前：AION v18 / 独立原生 IR 检查器
+
+- `node build-check.cjs` 打印 `aion-check.exe` 绝对路径。Git Bash 可运行 `checker=$(node build-check.cjs) && node aion.cjs pack-ir < ball.aion | "$checker"`。已有单帧时在 EXE 目录运行 `./aion-check.exe < ball.aionir`。标准输入只读文件或管道，限 330 字节，管道限时 5 秒；JSON 输出限 8192 字节。退出码 0 成功，2 输入非法，1 接口或内部复核错误。输入仅作数据。
+- 构建用 Node.js 调度 v17 的 AION 组件生成 `ir-codec` 和 `validate-record` 函数，逐字节对照种子后用 MinGW-w64 链接 `check-ir.c`（Win32 输入输出、文件头、CRC 和独立规则复核）。成品 6656 字节，两次构建一致，仅导入 KERNEL32 的 9 个函数。在无 Node.js/GCC 的 PATH 中，15 个样本和 4 个边界程序与两条解包路径一致，32 个非法帧拒绝，分段输入及超时通过。交替 5 轮 `ball.aionir`，含进程启动和 JSON 解析的中位耗时 `unpack-ir` 466 ms、原生工具 68 ms。
+- 全量 `node verify.cjs && node verify-ai.cjs && node verify-batch.cjs && node verify-ball.cjs && node verify-encode.cjs && node verify-rebuild.cjs && node verify-layout.cjs && node verify-layouts.cjs && node verify-rebuild-layout.cjs && node verify-records.cjs && node verify-record-layouts.cjs && node verify-rebuild-checked.cjs && node verify-ir.cjs && node verify-codec.cjs && node verify-rebuild-ir.cjs && node verify-check.cjs` 通过。v0 五个及 v2 窗口 EXE 与历史一致。
+- 下一步：向独立工具接入三个 AION 布局组件，逐指令核对起止位置与分支位移，保留检查器对照。
