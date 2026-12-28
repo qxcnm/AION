@@ -1,0 +1,10 @@
+set 7
+store 0
+add 5
+gt 11
+skipz 3
+load 0
+mul 3
+store 7
+load 7
+plus 0

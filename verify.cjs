@@ -40,6 +40,15 @@ function checkImage(image) {
   assert.equal(image.readBigUInt64LE(opt + 96), 4096n);    // HeapCommit
   assert.equal(image.readUInt32LE(opt + 104), 0);          // LoaderFlags
   assert.equal(image.readBigUInt64LE(opt + 120), 0n);      // Import Directory
+  const section = opt + 0xf0;
+  const raw = image.length - 512;
+  assert.ok(raw === 512 || raw === 1024);
+  assert.equal(image.readUInt32LE(opt + 4), raw);
+  assert.equal(image.readUInt32LE(section + 16), raw);
+  assert.equal(image.readUInt32LE(section + 36), 0x60000020);
+  const size = image.readUInt32LE(section + 8);
+  assert.ok(size > 0 && size <= raw);
+  assert.equal(image[512 + size - 1], 0xc3);
 }
 
 function check(name, source, expected) {
@@ -63,8 +72,29 @@ check('wrap', 'set 0\nsub 1\nmul 2\nadd 3', 1);
 check('high', 'set 2147483649\nmul 3', 2147483651);
 check('limit', 'set 4294967295\r\n' + 'mul 4294967295\r\n'.repeat(63), 1);
 
+const branch = example('branch');
+check('fallthrough', branch, 28);
+check('taken', branch.replace('gt 11', 'gt 12'), 7);
+check('zero', 'set 0\nskipnz 1\nadd 9', 9);
+check('unsigned', 'set 2147483648\ngt 2147483647\nskipnz 1\nadd 9', 1);
+check('mask', 'set 4294967295\nand 2147483648\nskipnz 1\nsub 1', 2147483648);
+check('nested', 'set 1\nskipz 4\nsub 1\nskipz 2\nadd 1\nmul 2\nadd 5', 5);
+check('far', 'set 123\nskipnz 62\n' + 'gt 1\n'.repeat(62), 123);
+check('wide', 'set 1\n' + 'gt 0\n'.repeat(63), 1);
+check('slots', 'set 4294967295\nstore 0\nadd 2\nstore 7\nplus 0\nstore 0\nload 7\nplus 0', 1);
+check('initial', 'set 7\nload 0\n' + Array.from({ length: 7 }, (_, i) => `plus ${i + 1}`).join('\n'), 0);
+
 const rejected = [
   ['invalid', example('invalid'), /line 2: invalid instruction/],
+  ['back', 'set 0\nskipz -1', /invalid instruction/],
+  ['noop', 'set 0\nskipnz 0', /invalid forward skip/],
+  ['past-end', 'set 0\nskipnz 2\nadd 1', /invalid forward skip/],
+  ['last', 'set 1\nskipz 1', /invalid forward skip/],
+  ['huge', 'set 1\nskipnz 4294967295', /invalid forward skip/],
+  ['bad-load', 'set 0\nload 8', /expected slot/],
+  ['bad-store', 'set 0\nskipz 1\nstore 8', /line 3: expected slot/],
+  ['bad-plus', 'set 1\nplus 4294967295', /expected slot/],
+  ['hidden', 'set 1\nskipnz 1\nset 2', /set required/],
   ['empty', '', /1\.\.64/],
   ['uninitialized', 'add 1', /set required/],
   ['reset', 'set 0\nset 1', /set required/],
